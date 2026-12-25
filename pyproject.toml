@@ -1,0 +1,49 @@
+[project]
+name = "course-distill"
+version = "0.2.0"
+description = "AI-first university course ingestion, timeline multimodal alignment, adaptive hardware ASR/OCR, and exam-intelligence distillation toolkit"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "requests>=2.31",
+    "beautifulsoup4>=4.12",
+    "cryptography>=42.0",
+    "pycryptodome>=3.20",
+    "pyotp>=2.9",
+    "tzdata>=2024.1",
+    "pillow>=10.0",
+    "imagehash>=4.3",
+    "numpy>=1.26",
+    "scipy>=1.13",
+    "pymupdf>=1.24",
+    "python-pptx>=1.0",
+    "rapidocr-onnxruntime>=1.4",
+    "sherpa-onnx>=1.10",
+]
+
+[project.optional-dependencies]
+qwen = [
+    "torch>=2.5",
+    "transformers>=4.57",
+    "accelerate>=1.12",
+    "qwen-asr>=0.0.6",
+]
+whisper = [
+    "faster-whisper>=1.2",
+]
+mlx = [
+    "mlx>=0.20",
+    "mlx-lm>=0.20",
+]
+windows = [
+    "pywin32>=308",
+]
+macos = [
+    "keyring>=25.0",
+]
+
+[project.scripts]
+course-distill = "course_distill.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["course_distill*"]

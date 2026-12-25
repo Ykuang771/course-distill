@@ -1,0 +1,14 @@
+{
+  "accounts": {
+    "account1": {
+      "student_id": "",
+      "password": "",
+      "otp_secret": "",
+      "access_mode": "auto",
+      "mcp_enabled": false,
+      "mcp_server": "",
+      "vps_endpoint": "",
+      "default_output_dir": ""
+    }
+  }
+}

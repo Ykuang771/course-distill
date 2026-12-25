@@ -1,0 +1,173 @@
+"""Adaptive cross-platform setup, hardware doctor, and interactive login wizard."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from course_distill.accounts import list_accounts, load_account, save_standalone_store, _read_standalone_store
+from course_distill.hardware import PROFILE_PATH, detect_hardware, save_calibrated_profile
+
+
+def _has_pkg(name: str) -> bool:
+    return importlib.util.find_spec(name) is not None
+
+
+def _probe_hub_speed() -> str:
+    """Return 'modelscope' if China domestic CDN responds faster, else 'huggingface'."""
+    import time
+    import requests
+
+    def _ping(url: str) -> float:
+        t0 = time.monotonic()
+        try:
+            requests.head(url, timeout=3)
+            return time.monotonic() - t0
+        except Exception:
+            return 99.0
+
+    ms = _ping("https://modelscope.cn")
+    hf = _ping("https://huggingface.co")
+    return "modelscope" if ms <= hf else "huggingface"
+
+
+def run_doctor() -> dict:
+    """Comprehensive environment health check for any Windows/macOS/Linux machine."""
+    hw = detect_hardware(use_saved_override=True)
+    checks = {
+        "hardware": hw.to_dict(),
+        "packages": {
+            "pymupdf": _has_pkg("pymupdf"),
+            "python_pptx": _has_pkg("pptx"),
+            "rapidocr_onnxruntime": _has_pkg("rapidocr_onnxruntime"),
+            "sherpa_onnx": _has_pkg("sherpa_onnx"),
+            "torch": _has_pkg("torch"),
+            "qwen_asr": _has_pkg("qwen_asr"),
+            "faster_whisper": _has_pkg("faster_whisper"),
+            "mlx": _has_pkg("mlx"),
+        },
+        "ffmpeg": shutil.which("ffmpeg") or "MISSING",
+        "recommended_model_hub": _probe_hub_speed(),
+        "uv_cache_dir": os.environ.get("UV_CACHE_DIR", "(default — on Windows set to same drive as repo to avoid copying PyTorch!)"),
+        "accounts": list_accounts(),
+        "calibrated_profile_exists": PROFILE_PATH.is_file(),
+    }
+
+    warnings: list[str] = []
+    if not hw.ffmpeg_available:
+        warnings.append("ffmpeg not found in PATH. Install via `winget install Gyan.FFmpeg` (Windows) or `brew install ffmpeg` (macOS).")
+    if hw.gpu_vendor == "nvidia" and not hw.cuda_available:
+        warnings.append(
+            f"Detected {hw.gpu_name} ({hw.vram_gb} GB, sm_{hw.compute_cap.replace('.','')}), "
+            f"but CUDA PyTorch is not installed. Run `course-distill setup --apply` to install matching wheel ({hw.recommended_torch_index})."
+        )
+    if hw.tier in ("tier1_cuda_high", "tier2_cuda_mid", "tier3_cuda_low") and not _has_pkg("qwen_asr"):
+        warnings.append("qwen-asr not installed; run `course-distill setup --apply` or use `--engine sensevoice-onnx`.")
+    if not _has_pkg("sherpa_onnx"):
+        warnings.append("sherpa-onnx not installed (needed for fast native Silero VAD & CPU SenseVoice ASR).")
+    if os.name == "nt" and not os.environ.get("UV_CACHE_DIR"):
+        warnings.append("Tip: Set UV_CACHE_DIR on the same drive as your projects (e.g. D:\\.uv-cache) so uv hardlinks PyTorch with 0 extra disk space.")
+
+    checks["warnings"] = warnings
+    return checks
+
+
+def build_install_plan(hw=None) -> dict:
+    """Generate the exact hardware-adaptive installation commands for this machine."""
+    hw = hw or detect_hardware(use_saved_override=False)
+    py = sys.executable
+    cmds: list[list[str]] = []
+    notes: list[str] = []
+
+    installer = ["uv", "pip", "install", "--python", py] if shutil.which("uv") else [py, "-m", "pip", "install"]
+
+    # Base lightweight packages (always needed)
+    base_pkgs = [
+        "requests", "beautifulsoup4", "cryptography", "pycryptodome", "pyotp",
+        "tzdata", "pillow", "imagehash", "numpy", "scipy",
+        "pymupdf", "python-pptx", "rapidocr-onnxruntime", "sherpa-onnx",
+    ]
+    if os.name == "nt":
+        base_pkgs.append("pywin32")
+    elif platform.system() == "Darwin":
+        base_pkgs.append("keyring")
+    cmds.append([*installer, *base_pkgs])
+
+    if hw.tier in ("tier1_cuda_high", "tier2_cuda_mid", "tier3_cuda_low"):
+        if not hw.cuda_available:
+            cmds.append([*installer, "--index-url", hw.recommended_torch_index, "torch"])
+        cmds.append([*installer, "qwen-asr", "transformers", "accelerate"])
+        model_tag = "Qwen3-ASR-1.7B" if hw.tier != "tier3_cuda_low" else "Qwen3-ASR-0.6B"
+        notes.append(f"Selected NVIDIA {hw.tier}: {model_tag} BF16 (batch_size={hw.qwen_batch_size}) + {hw.ocr_workers}-proc CPU RapidOCR.")
+    elif hw.tier == "tier4_apple_silicon":
+        cmds.append([*installer, "mlx", "mlx-lm"])
+        notes.append("Selected Apple Silicon Mac: SenseVoice-ONNX ready immediately; MLX installed for Apple GPU acceleration.")
+    else:
+        notes.append("Selected Tier 5 CPU-Only mode: ZERO PyTorch/CUDA needed! Uses sherpa-onnx SenseVoice-Small INT8 (~15-30x realtime on pure CPU).")
+
+    return {
+        "tier": hw.tier,
+        "gpu": f"{hw.gpu_name} ({hw.vram_gb} GB)",
+        "recommended_asr_engine": hw.recommended_asr_engine,
+        "notes": notes,
+        "commands": [" ".join(c) for c in cmds],
+        "_raw_commands": cmds,
+    }
+
+
+def run_adaptive_setup(*, apply: bool = False) -> dict:
+    """Detect hardware, print (or execute with --apply) the optimal install plan, and save profile."""
+    hw = detect_hardware(use_saved_override=False)
+    plan = build_install_plan(hw)
+    executed = []
+    if apply:
+        for cmd in plan["_raw_commands"]:
+            print(f"[SETUP] Running: {' '.join(cmd)}", flush=True)
+            subprocess.check_call(cmd)
+            executed.append(" ".join(cmd))
+        # Re-detect after install and persist optimal defaults
+        hw_after = detect_hardware(use_saved_override=False)
+        saved = save_calibrated_profile({
+            "tier": hw_after.tier,
+            "recommended_asr_engine": hw_after.recommended_asr_engine,
+            "qwen_batch_size": hw_after.qwen_batch_size,
+            "whisper_batch_size": hw_after.whisper_batch_size,
+            "ocr_workers": hw_after.ocr_workers,
+        })
+        plan["saved_profile"] = str(saved)
+    plan.pop("_raw_commands", None)
+    plan["applied"] = apply
+    plan["executed"] = executed
+    return plan
+
+
+def run_interactive_login(account_name: str = "account1") -> dict:
+    """Interactive CLI wizard to store credentials securely (DPAPI on Windows / Keychain on macOS)."""
+    import getpass
+
+    print(f"Configuring Course_Distill account '{account_name}' (stored encrypted outside Git repo):")
+    student_id = input("  Student ID (学号): ").strip()
+    password = getpass.getpass("  UIS Password (密码，输入不回显): ").strip()
+    otp_secret = input("  TOTP 2FA Secret (可选，直接回车跳过): ").strip()
+    mcp_ans = input("  Enable VPS fudan-campus MCP hook for this account? [y/N]: ").strip().lower()
+    mcp_enabled = mcp_ans in ("y", "yes", "1")
+    out_dir = input("  Default output directory (可选，直接回车跳过): ").strip()
+
+    store = _read_standalone_store()
+    store[account_name] = {
+        "student_id": student_id,
+        "password": password,
+        "otp_secret": otp_secret,
+        "access_mode": "auto",
+        "mcp_enabled": mcp_enabled,
+        "mcp_server": "fudan-campus" if mcp_enabled else "",
+        "vps_endpoint": "",
+        "default_output_dir": out_dir,
+    }
+    path = save_standalone_store(store)
+    return {"account": account_name, "store_path": str(path), "mcp_enabled": mcp_enabled}
