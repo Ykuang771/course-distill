@@ -1,6 +1,6 @@
-# Cross-Lecture Deep Analysis Rubric (Subagent SOP)
+# Stage 2 (Distillation): Cross-Lecture Deep Analysis Rubric (Subagent SOP)
 
-Use this rubric when fanning out parallel `research` subagents across a course's anchored `[R###]` transcripts, PPT OCR dumps, extracted official slides, homework, and past exams.
+Use this rubric during **Stage 2 — Distillation（蒸馏）** when fanning out parallel `research` subagents over the Stage 1 (**Extraction / 提取**) outputs: timeline-aligned `aligned/*.md` files (primary input), anchored `[R###]` transcripts, PPT OCR dumps, `manifest.json` anomalies/diagram flags, extracted official slides, homework, and past exams.
 
 ## Golden Rule: Zero Per-Lecture Summaries!
 Do **NOT** summarize lectures chronologically for human reading. Every extracted fact must serve one of two goals:
@@ -8,7 +8,7 @@ Do **NOT** summarize lectures chronologically for human reading. Every extracted
 2. **Maximizing load reduction (减负) while retaining 100% lossless accuracy on testable content**
 
 ## Required 6-Part Extraction Schema (Per Subagent Slice)
-Every subagent assigned a slice of lectures (e.g., 1 professor or 3–6 lectures) must read **every line** of its assigned transcripts and PPT OCR/slide text and return:
+Every subagent assigned a slice of lectures (e.g., 1 professor or 2–6 lectures) must read **every line** of its assigned `aligned/*.md` (and cross-check `ppt_ocr/*.txt` or visually inspect key `visual_review_slides` JPGs via `read_file` for summary tables, quiz images, or dense diagrams) and return:
 
 ### 1. Exam Logistics, Grading Rules & Instructor Style (Exact Quotes + `[MM-DD R###]`)
 - Score weights (homework/quiz/lab/midterm/final), grading strictness, curve/no-curve statements.

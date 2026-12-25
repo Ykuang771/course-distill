@@ -1,7 +1,8 @@
-"""Overlapped 3-stage course ingestion pipeline + timeline multimodal fusion.
+"""Stage 1 (Extraction) overlapped pipeline + timeline multimodal fusion.
 
-Works with BOTH:
-  1. Fudan iCourse (``ingest_icourse_course``): AAC-Range audio + PPT captures + optional VPS MCP
+Extracts raw online/local course recordings & slides into AI-ready lossless corpus
+for Stage 2 (Distillation):
+  1. Fudan iCourse (``ingest_icourse_course``): 1-ahead AAC-Range audio (3x retry + MP4 fallback) + PPT captures + optional MCP spec
   2. Any Local Video/Audio + PDF/PPTX (``ingest_local_course``): Universal for any university/MOOC!
 
 For every lecture, emits:
@@ -9,7 +10,7 @@ For every lecture, emits:
   - ``ppt_ocr/*.txt``: deduplicated & animation-collapsed PPT OCR
   - ``aligned/*.md``: **timeline-fused multimodal Markdown** embedding ``[SLIDE k @ HH:MM:SS]``
     inline right next to the spoken ``[R###]`` blocks (with diagram/formula visual-review flags!)
-  - ``manifest.json`` + ``<course>_全N讲完整转译稿.zip``
+  - ``manifest.json`` (with automatic extraction anomaly checks) + ``<course>_全N讲完整转译稿.zip``
 """
 from __future__ import annotations
 
@@ -404,6 +405,15 @@ def ingest_icourse_course(
                 for s in prep["structured_slides"]
                 if s.get("diagram_candidate")
             ]
+            anomalies: list[str] = []
+            slides_count = align_stats.get("slides_embedded")
+            if slides_count is None:
+                slides_count = prep["ppt_stats"].get("kept_slides")
+            if slides_count is not None and slides_count <= 2:
+                anomalies.append("no_or_low_ppt_capture")
+            audio_sec = asr_stats.get("audio_sec")
+            if isinstance(audio_sec, (int, float)) and audio_sec < 600:
+                anomalies.append("short_audio_under_10min")
             lecture_records.append({
                 "idx": idx,
                 "date": date,
@@ -416,6 +426,7 @@ def ingest_icourse_course(
                 "ppt_stats": prep["ppt_stats"],
                 "asr_stats": asr_stats,
                 "align_stats": align_stats,
+                "anomalies": anomalies,
                 "visual_review_slides": diagram_slides,
                 "glossary_terms": prep["terms"][:15],
             })
@@ -429,7 +440,13 @@ def ingest_icourse_course(
             if p.is_file():
                 zf.write(p, arcname=p.name)
 
+    extraction_anomalies = [
+        {"idx": r["idx"], "date": r["date"], "flags": r["anomalies"]}
+        for r in lecture_records
+        if r.get("anomalies")
+    ]
     manifest = {
+        "stage": "extraction",
         "source": "fudan_icourse",
         "course_id": str(course_id),
         "course_title": course_title,
@@ -444,6 +461,7 @@ def ingest_icourse_course(
             {"date": l.get("date"), "sub_id": str(l.get("sub_id")), "title": l.get("sub_title")}
             for l in skipped_holidays
         ],
+        "extraction_anomalies": extraction_anomalies,
         "courseware_extracted": courseware_summary,
         "transcript_zip": str(zip_path),
         "lectures": lecture_records,

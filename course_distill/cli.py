@@ -36,27 +36,27 @@ def _parse_indices(spec: str | None) -> list[int] | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="course-distill",
-        description="AI-first university course ingestion, timeline multimodal alignment & exam-intelligence toolkit",
+        description="Two-stage university course Extraction (OCR + ASR + Alignment) & AI Distillation toolkit",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("probe-hw", help="Detect 5-tier OS/CPU/GPU/VRAM profile and optimal ASR/OCR parameters")
-    sub.add_parser("doctor", help="Check ffmpeg, CUDA/ONNX runtimes, ModelScope/HF mirror speed, and accounts")
+    sub.add_parser("probe-hw", help="[Setup] Detect 5-tier OS/CPU/GPU/VRAM profile and optimal ASR/OCR parameters")
+    sub.add_parser("doctor", help="[Setup] Check ffmpeg, CUDA/ONNX runtimes, ModelScope/HF mirror speed, and accounts")
 
-    p_setup = sub.add_parser("setup", help="Generate (or apply with --apply) hardware-adaptive dependency installation")
+    p_setup = sub.add_parser("setup", help="[Setup] Generate (or apply with --apply) hardware-adaptive dependency installation")
     p_setup.add_argument("--apply", action="store_true", help="Actually execute the adaptive install commands")
 
-    p_login = sub.add_parser("login", help="Interactive encrypted credential setup for an account")
+    p_login = sub.add_parser("login", help="[Setup] Interactive encrypted credential setup for an account")
     p_login.add_argument("--account", default="account1")
 
-    sub.add_parser("accounts", help="List configured accounts and VPS MCP hook status")
-    sub.add_parser("migrate-secrets", help="Migrate DPAPI credentials from legacy iCourseNotes store")
+    sub.add_parser("accounts", help="[Setup] List configured accounts and optional MCP hook status")
+    sub.add_parser("migrate-secrets", help="[Setup] Migrate DPAPI credentials from legacy iCourseNotes store")
 
-    p_list = sub.add_parser("list-courses", help="List enrolled Fudan iCourse courses for an account")
+    p_list = sub.add_parser("list-courses", help="[Extract] List enrolled online courses (Fudan iCourse) for an account")
     p_list.add_argument("--account", default="account1")
     p_list.add_argument("--term-offset", type=int, default=0, help="0=current term, 1=previous term, ...")
 
-    p_fetch = sub.add_parser("fetch-course", help="Fudan iCourse overlapped download + OCR + ASR + timeline alignment")
+    p_fetch = sub.add_parser("fetch-course", help="[Extract] Online course download + PPT OCR + ASR + timeline alignment")
     p_fetch.add_argument("--account", default="account1")
     p_fetch.add_argument("--course-id", required=True)
     p_fetch.add_argument("--out", required=True, help="Output directory for aligned/, transcripts/, ppt_ocr/, ZIP & manifest")
@@ -65,19 +65,19 @@ def main(argv: list[str] | None = None) -> int:
     p_fetch.add_argument("--courseware-dir", default=None, help="Optional folder of local PDF/PPTX slides")
     p_fetch.add_argument("--keep-audio", action="store_true")
 
-    p_local = sub.add_parser("fetch-local", help="Universal local audio/video + PDF/PPTX ingestion (any university/MOOC)")
+    p_local = sub.add_parser("fetch-local", help="[Extract] Universal local audio/video + PDF/PPTX extraction (any university/MOOC)")
     p_local.add_argument("--media", required=True, help="Local audio/video file or folder (.mp4/.m4a/.mp3/.wav/...)")
     p_local.add_argument("--out", required=True, help="Output directory")
     p_local.add_argument("--title", default="LocalCourse", help="Course title for outputs and ZIP")
     p_local.add_argument("--slides", default=None, help="Optional local folder of PDF/PPTX courseware")
     p_local.add_argument("--engine", default=None, help="qwen3-asr-1.7b | qwen3-asr-0.6b | sensevoice-onnx | whisper-turbo")
 
-    p_align = sub.add_parser("align", help="Post-hoc fuse existing transcripts/ + ppt_ocr/ into timeline-aligned markdown")
+    p_align = sub.add_parser("align", help="[Extract] Post-hoc fuse existing transcripts/ + ppt_ocr/ into timeline-aligned markdown")
     p_align.add_argument("--transcripts", required=True, help="Directory of anchored [R###] transcript .txt files")
     p_align.add_argument("--ppt-ocr", required=True, help="Directory of *_ppt.txt OCR files")
     p_align.add_argument("--out", required=True, help="Output directory for *_aligned.md files")
 
-    p_ocr = sub.add_parser("extract-slides", help="Fast-extract text from local PDF/PPTX courseware folder (<0.1s/file)")
+    p_ocr = sub.add_parser("extract-slides", help="[Extract] Fast-extract text from local PDF/PPTX courseware folder (<0.1s/file)")
     p_ocr.add_argument("--input", required=True, help="File or directory of PDF/PPTX slides")
     p_ocr.add_argument("--out", required=True, help="Output directory for extracted markdown")
     p_ocr.add_argument("--gpu", action="store_true", help="Use GPU RapidOCR for scanned PDF fallback pages")

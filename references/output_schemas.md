@@ -1,6 +1,7 @@
-# Output Deliverable Schemas (4 Standard Artifacts)
+# Stage 2 (Distillation): Output Deliverable Schemas (4 Standard Artifacts)
 
-Every completed course distillation produces **4 standardized deliverables** in the target course folder (no unsolicited study plan unless explicitly requested):
+Stage 1 (**Extraction / 提取**) produces the lossless machine-readable raw corpus (`aligned/*.md`, `transcripts/*.txt`, `ppt_ocr/*.txt`, `courseware_text/*.md`, `manifest.json`).
+Stage 2 (**Distillation / 蒸馏**) turns that extracted corpus into **4 standardized deliverables** in the target course folder (no unsolicited study plan unless explicitly requested):
 
 ---
 
@@ -41,6 +42,6 @@ Required sections:
 
 ---
 
-## Deliverable 4: `课件与资料/` (Courseware Archive & Audit)
-- For **Account 1 (VPS MCP enabled)**: Downloaded official eLearning slides/PDFs/assignments/syllabus + native extracted text + slide-vs-lecture coverage audit.
-- For **Account 2 (Standalone)**: Clean per-lecture `ppt_ocr/` markdown dumps + `manifest.json` gap list for any slides to verify when courseware is supplied manually.
+## Deliverable 4: `课件与资料/` (Courseware Archive, Timeline Alignment & Audit)
+- **With MCP enabled (e.g., Account 1)**: Downloaded official eLearning slides/PDFs/assignments/syllabus + native extracted text + cleanly renamed `ppt_ocr/` & `aligned/` timeline-fused markdown + `manifest.json` + slide-vs-lecture coverage & gap checklist.
+- **Standalone / Local mode (e.g., Account 2)**: Cleanly renamed per-lecture `ppt_ocr/` markdown dumps + `aligned/` timeline-fused markdown + `manifest.json` + gap checklist (`课件缺漏与核查清单.md`) flagging any `NO SIGNAL` captures, unshown slide pages, or lab-session modules to verify when official slides are supplied manually.

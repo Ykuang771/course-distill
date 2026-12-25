@@ -219,7 +219,7 @@ def detect_hardware(*, use_saved_override: bool = True) -> HardwareProfile:
         ocr_workers=ocr_workers,
         ocr_intra_threads=ocr_intra,
         ocr_use_gpu=ort_cuda,
-        download_workers=12 if cpu_count >= 8 else 6,
+        download_workers=10 if cpu_count >= 8 else 6,
     )
 
     if use_saved_override and PROFILE_PATH.is_file():
