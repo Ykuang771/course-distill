@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from course_distill.accounts import list_accounts, load_account, migrate_from_legacy
-from course_distill.engines.ocr_fast import extract_pdf_text_fast, extract_pptx_text_fast
+from course_distill.engines.ocr_fast import courseware_output_names, extract_pdf_text_fast, extract_pptx_text_fast
 from course_distill.hardware import detect_hardware
 from course_distill.pipeline import (
     align_course_dir,
@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "fetch-course":
         acc = load_account(args.account)
-        ingest_icourse_course(
+        manifest = ingest_icourse_course(
             account=acc,
             course_id=str(args.course_id),
             out_dir=Path(args.out),
@@ -141,17 +141,17 @@ def main(argv: list[str] | None = None) -> int:
             keep_raw_audio=args.keep_audio,
             courseware_dir=Path(args.courseware_dir) if args.courseware_dir else None,
         )
-        return 0
+        return 1 if manifest["failed_lectures"] else 0
 
     if args.cmd == "fetch-local":
-        ingest_local_course(
+        manifest = ingest_local_course(
             media_dir=Path(args.media),
             out_dir=Path(args.out),
             course_title=args.title,
             slides_dir=Path(args.slides) if args.slides else None,
             engine_name=args.engine,
         )
-        return 0
+        return 1 if manifest["failed_lectures"] else 0
 
     if args.cmd == "align":
         res = align_course_dir(Path(args.transcripts), Path(args.ppt_ocr), Path(args.out))
@@ -163,16 +163,17 @@ def main(argv: list[str] | None = None) -> int:
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
         files = [src] if src.is_file() else sorted(src.rglob("*"))
+        names = courseware_output_names(files)
         summary = []
         for f in files:
             if f.suffix.lower() == ".pdf":
                 pages = extract_pdf_text_fast(f, use_gpu=args.gpu)
-                dst = out / f"{f.stem}.md"
+                dst = out / names[f]
                 dst.write_text("\n\n".join(f"## Page {p['page']} [{p['method']}]\n{p['text']}" for p in pages), encoding="utf-8")
                 summary.append({"file": f.name, "pages": len(pages), "out": str(dst)})
             elif f.suffix.lower() == ".pptx":
                 slides = extract_pptx_text_fast(f)
-                dst = out / f"{f.stem}.md"
+                dst = out / names[f]
                 dst.write_text("\n\n".join(f"## Slide {s['page']}\n{s['text']}" for s in slides), encoding="utf-8")
                 summary.append({"file": f.name, "pages": len(slides), "out": str(dst)})
         print(json.dumps(summary, ensure_ascii=False, indent=2))

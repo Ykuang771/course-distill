@@ -313,6 +313,22 @@ def extract_pdf_text_fast(
     return pages
 
 
+def courseware_output_names(files: list[Path]) -> dict[Path, str]:
+    """Pick a distinct ``.md`` name per PDF/PPTX; same-named files must not overwrite each other."""
+    files = [f for f in files if f.suffix.lower() in (".pdf", ".pptx")]
+    stems = Counter(f.stem.lower() for f in files)
+    names: dict[Path, str] = {}
+    used: set[str] = set()
+    for f in files:
+        base = f.stem if stems[f.stem.lower()] == 1 else f.name
+        name, n = f"{base}.md", 2
+        while name.lower() in used:
+            name, n = f"{base}_{n}.md", n + 1
+        used.add(name.lower())
+        names[f] = name
+    return names
+
+
 def extract_pptx_text_fast(pptx_path: Path | str) -> list[dict]:
     """Extract native text & speaker notes from PPTX files in milliseconds."""
     from pptx import Presentation
