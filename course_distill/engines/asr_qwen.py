@@ -18,6 +18,7 @@ import numpy as np
 from course_distill.engines.qwen_model import RATE
 from course_distill.engines.qwen_quality import context_echo
 from course_distill.engines.qwen_segmentation import deduplicated_chunk_rows
+from course_distill.engines.rows import row_from_subclips
 from course_distill.engines.vad import plan_lecture_blocks
 
 QWEN_MODELS = {
@@ -210,19 +211,11 @@ class FastQwenASR:
             if progress_cb:
                 progress_cb(pos, total, time.monotonic() - t0)
 
-        block_parts: dict[int, list[tuple[int, str]]] = {}
+        block_parts: dict[int, dict[int, str]] = {}
         for orig_i, (bi, si, _clip) in enumerate(subclips):
-            block_parts.setdefault(bi, []).append((si, decoded.get(orig_i, "")))
+            block_parts.setdefault(bi, {})[si] = decoded.get(orig_i, "")
 
-        raw_rows = []
-        for blk in blocks:
-            bi = blk["idx"]
-            parts = [t for _, t in sorted(block_parts.get(bi, []), key=lambda x: x[0]) if t]
-            raw_rows.append({
-                "start": blk["start"],
-                "end": blk["end"],
-                "text": "".join(parts),
-            })
+        raw_rows = [row_from_subclips(blk, block_parts.get(blk["idx"], {})) for blk in blocks]
 
         deduped = deduplicated_chunk_rows(raw_rows)
         elapsed = time.monotonic() - t0

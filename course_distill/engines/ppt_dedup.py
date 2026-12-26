@@ -88,12 +88,14 @@ def match_garbage(
 def _dedup_full(
     items: list[str | None],
     threshold: int,
-) -> set[int]:
+) -> dict[int, int]:
     """Full pairwise dedup. Anchor-based: for each surviving page i, drop
     all later pages j whose dhash is within ``threshold`` Hamming bits of i.
-    Already-dropped pages never become anchors."""
+    Already-dropped pages never become anchors.
+
+    Returns ``{dropped index: surviving anchor index}``."""
     n = len(items)
-    dropped: set[int] = set()
+    dropped: dict[int, int] = {}
     # Pre-convert to int for fast XOR
     int_items: list[int | None] = []
     for h in items:
@@ -111,7 +113,7 @@ def _dedup_full(
             if b is None:
                 continue
             if (a ^ b).bit_count() <= threshold:
-                dropped.add(j)
+                dropped[j] = i
     return dropped
 
 
@@ -120,7 +122,7 @@ def dedup_dhash(
     window: int = 0,
     threshold: int | None = None,
     max_survivors: int | None = None,
-) -> list[int]:
+) -> dict[int, int]:
     """Full pairwise dedup with auto-escalating threshold (Step 2).
 
     Runs after ``match_garbage``.  Starts at ``DHASH_THRESHOLD`` (3),
@@ -128,7 +130,8 @@ def dedup_dhash(
     then auto-raises the threshold in steps of 4 until survivors ≤
     ``DHASH_MAX_SURVIVORS`` (150).
 
-    Returns sorted list of dropped indices (within the ``items`` list).
+    Returns ``{dropped index: surviving anchor index}`` (within ``items``), so
+    callers can tell which kept page a dropped one was a repeat of.
     """
     if threshold is None:
         threshold = DHASH_THRESHOLD
@@ -145,7 +148,7 @@ def dedup_dhash(
         dropped = _dedup_full(items, threshold)
         survivors = n - len(dropped)
 
-    return sorted(dropped)
+    return dropped
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -230,6 +233,11 @@ def _ngrams(t: str, n: int = 3) -> set[str]:
 
 
 def dedup_text_subset(pages: list[dict]) -> list[dict]:
+    """Return ``pages`` without near-subset pages; see ``collapse_text_subset``."""
+    return collapse_text_subset(pages)[0]
+
+
+def collapse_text_subset(pages: list[dict]) -> tuple[list[dict], dict[int, int]]:
     """Sliding-window text subset dedup for PPT OCR pages.
 
     Uses directional 3-gram containment to detect pages whose text is a
@@ -237,7 +245,11 @@ def dedup_text_subset(pages: list[dict]) -> list[dict]:
     No line-level heuristics — OCR line breaks are unreliable.
 
     ``pages``: list of dicts, each with at least a ``text`` key.
-    Returns filtered list with near-subset pages removed.
+    Returns ``(kept pages, {dropped position: kept position})``. When a page is
+    the last step of an animation build, it takes over the ``created_sec`` of the
+    build's first step: that is when the instructor started talking about it.
+    Only back-to-back steps count, so a summary slide that happens to repeat a
+    much earlier page keeps its own time.
     """
     cfg = SUBSET_CONFIG
 
@@ -246,6 +258,8 @@ def dedup_text_subset(pages: list[dict]) -> list[dict]:
     lengths = [len(t) for t in texts]
 
     keep = [True] * len(pages)
+    merged_into: dict[int, int] = {}
+    first_sec = [p.get("created_sec") for p in pages]
 
     for idx in range(1, len(pages)):
         window_start = max(0, idx - cfg["window"])
@@ -273,8 +287,22 @@ def dedup_text_subset(pages: list[dict]) -> list[dict]:
 
             if short == idx:
                 keep[idx] = False
+                merged_into[idx] = old_idx
             else:
+                if first_sec[old_idx] is not None and not any(keep[old_idx + 1:idx]):
+                    first_sec[idx] = first_sec[old_idx]
                 keep[old_idx] = False
+                merged_into[old_idx] = idx
             break
 
-    return [p for p, k in zip(pages, keep) if k]
+    for pos in merged_into:
+        target = merged_into[pos]
+        while target in merged_into:
+            target = merged_into[target]
+        merged_into[pos] = target
+
+    kept = [
+        {**p, "created_sec": sec} if sec is not None else p
+        for p, sec, k in zip(pages, first_sec, keep) if k
+    ]
+    return kept, merged_into

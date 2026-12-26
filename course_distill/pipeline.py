@@ -27,7 +27,12 @@ from typing import Any
 import numpy as np
 
 from course_distill.accounts import AccountConfig
-from course_distill.engines.aligner import align_existing_files, build_aligned_markdown
+from course_distill.engines.aligner import (
+    align_existing_files,
+    build_aligned_markdown,
+    format_slide_heading,
+    parse_ppt_ocr,
+)
 from course_distill.engines.ocr_fast import (
     extract_glossary_terms,
     extract_pdf_text_fast,
@@ -192,15 +197,15 @@ def _write_ppt_ocr_md(
         if sl.status != "done" or (not sl.text.strip() and not sl.diagram_candidate):
             continue
         kept += 1
-        flag = " [DIAGRAM]" if sl.diagram_candidate else ""
-        lines.append(f"## Slide {kept} ({fmt_ts(sl.created_sec)}){flag}\n{sl.text.strip()}\n")
         structured.append({
             "slide_no": kept,
             "created_sec": int(sl.created_sec or 0),
             "text": sl.text.strip(),
             "diagram_candidate": bool(sl.diagram_candidate),
             "source_path": sl.source_path,
+            "revisits": list(sl.revisits),
         })
+        lines.append(f"{format_slide_heading(structured[-1])}\n{sl.text.strip()}\n")
     out_path.write_text("\n".join(lines), encoding="utf-8")
     return structured
 

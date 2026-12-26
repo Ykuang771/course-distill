@@ -79,7 +79,13 @@ def plan_lecture_blocks(
         if len(seg) < SAMPLE_RATE // 4:
             continue
         subs = split_inference_audio(seg, rate=SAMPLE_RATE, maximum=max_subclip_sec)
-        blocks.append({"idx": bi, "start": start, "end": end, "subclip_count": len(subs)})
+        blocks.append({
+            "idx": bi,
+            "start": start,
+            "end": end,
+            "subclip_count": len(subs),
+            "subclip_starts": [(s_idx + offset) / SAMPLE_RATE for _clip, offset in subs],
+        })
         for si, (clip, _offset) in enumerate(subs):
             subclips.append((bi, si, clip))
     return blocks, subclips

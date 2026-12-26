@@ -14,6 +14,7 @@ from typing import Callable
 
 import numpy as np
 
+from course_distill.engines.rows import row_from_subclips
 from course_distill.engines.vad import SAMPLE_RATE, plan_lecture_blocks
 
 SENSEVOICE_URLS = [
@@ -126,7 +127,7 @@ class FastSenseVoiceONNX:
         if not subclips:
             return [], {"engine": "sensevoice-onnx", "audio_sec": 0.0, "elapsed_sec": 0.0, "blocks": 0}
 
-        block_parts: dict[int, list[tuple[int, str]]] = {}
+        block_parts: dict[int, dict[int, str]] = {}
         total = len(subclips)
         for i, (bi, si, clip) in enumerate(subclips, 1):
             stream = self._recognizer.create_stream()
@@ -134,16 +135,15 @@ class FastSenseVoiceONNX:
             self._recognizer.decode_stream(stream)
             txt = (stream.result.text or "").strip()
             if txt:
-                block_parts.setdefault(bi, []).append((si, txt))
+                block_parts.setdefault(bi, {})[si] = txt
             if progress_cb and (i % 8 == 0 or i == total):
                 progress_cb(i, total, time.monotonic() - t0)
 
         rows = []
         for blk in blocks:
-            bi = blk["idx"]
-            parts = [t for _, t in sorted(block_parts.get(bi, []), key=lambda x: x[0]) if t]
-            if parts:
-                rows.append({"start": blk["start"], "end": blk["end"], "text": "".join(parts)})
+            row = row_from_subclips(blk, block_parts.get(blk["idx"], {}))
+            if row["text"]:
+                rows.append(row)
 
         elapsed = time.monotonic() - t0
         audio_sec = len(samples) / SAMPLE_RATE
