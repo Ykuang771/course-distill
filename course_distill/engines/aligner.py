@@ -6,6 +6,7 @@ anchored at that timestamp right next to the spoken [R###] block.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -97,7 +98,7 @@ def build_aligned_markdown(
         f"# 第 {lecture_idx:02d} 讲（时间轴多模态融合稿） | {date} | sub_id={sub_id} | {teacher} | {title}\n\n"
         f"> 说明：本文件将课堂 PPT 翻页 OCR 按精确时间戳自动嵌入老师口述 `[R###]` 段落之间，"
         f"便于 AI 直接理解老师说的「这一页 / 这个表 / 这张图」所指内容。"
-        f"段落中途翻页时，同一 `[R###]` 会按翻页时刻拆成几部分，编号不变。\n"
+        f"有切片时间时按靠近翻页的切片边界拆段，保留原 `[R###]` 编号。无切片时间时按整段对齐。\n"
     )
 
     clean_slides = sorted(
@@ -126,6 +127,7 @@ def build_aligned_markdown(
         if not txt:
             continue
         row_count += 1
+        anchor = row.get("anchor", f"R{i:03d}")
         r_start = float(row.get("start", 0.0))
         r_end = float(row.get("end", r_start))
 
@@ -136,14 +138,14 @@ def build_aligned_markdown(
             if ptr < len(events) and events[ptr][0] <= cutoff:
                 if part:
                     out_blocks.append(
-                        f"[R{i:03d}] ({_fmt_ts(part_start)}-{_fmt_ts(seg['start'])}) {join_speech(part)}"
+                        f"[{anchor}] ({_fmt_ts(part_start)}-{_fmt_ts(seg['start'])}) {join_speech(part)}"
                     )
                     part_start, part = seg["start"], []
                 while ptr < len(events) and events[ptr][0] <= cutoff:
                     out_blocks.append(events[ptr][1])
                     ptr += 1
             part.append(seg["text"])
-        out_blocks.append(f"[R{i:03d}] ({_fmt_ts(part_start)}-{_fmt_ts(r_end)}) {join_speech(part)}")
+        out_blocks.append(f"[{anchor}] ({_fmt_ts(part_start)}-{_fmt_ts(r_end)}) {join_speech(part)}")
 
     out_blocks.extend(block for _sec, block in events[ptr:])
 
@@ -200,6 +202,27 @@ def parse_ppt_ocr(ppt_ocr_path: Path | str) -> list[dict[str, Any]]:
     return slides
 
 
+def _read_timings(transcript: Path) -> dict:
+    try:
+        data = json.loads(transcript.with_suffix(".timing.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _matching_segments(segments: list, start: int, end: int) -> list:
+    # Optional cache. Text edits are checked separately by _row_segments.
+    try:
+        if isinstance(segments, list) and all(
+            isinstance(s["text"], str) and s["text"] and start - 0.5 <= s["start"] <= s["end"] <= end + 0.5
+            for s in segments
+        ):
+            return segments
+    except (KeyError, TypeError):
+        pass
+    return []
+
+
 def align_existing_files(
     transcript_path: Path | str,
     ppt_ocr_path: Path | str,
@@ -218,23 +241,32 @@ def align_existing_files(
     title = parts[-1] if len(parts) > 3 else ""
     teacher = parts[3] if len(parts) > 4 else ""
 
+    timings = _read_timings(Path(transcript_path))
     rows: list[dict[str, Any]] = []
     for ln in tr_lines[1:]:
         m = _ROW_RE.match(ln.strip())
         if m:
+            anchor = "R" + m.group(1)
+            start, end = _parse_ts(m.group(2)), _parse_ts(m.group(3))
             rows.append({
-                "start": float(_parse_ts(m.group(2))),
-                "end": float(_parse_ts(m.group(3))),
+                "anchor": anchor,
+                "start": start,
+                "end": end,
+                "segments": _matching_segments(timings.get(anchor, []), start, end),
                 "text": m.group(4).strip(),
             })
 
     if slides is None:
         slides = parse_ppt_ocr(ppt_ocr_path)
 
-    # Apply progressive animation subset dedup on existing OCR dumps too!
-    if slides:
-        from course_distill.engines.ppt_dedup import dedup_text_subset
-        slides = dedup_text_subset(slides)
+        # Our OCR writer has already collapsed animations. A second pass can
+        # drop distinct diagrams, their original numbers and revisit markers.
+        if slides:
+            with Path(ppt_ocr_path).open(encoding="utf-8") as src:
+                generated = "讲 PPT OCR |" in src.readline()
+            if not generated:
+                from course_distill.engines.ppt_dedup import dedup_text_subset
+                slides = dedup_text_subset(slides)
 
     md, stats = build_aligned_markdown(
         lecture_idx=lecture_idx,
@@ -245,6 +277,9 @@ def align_existing_files(
         rows=rows,
         slides=slides,
     )
-    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-    Path(out_path).write_text(md, encoding="utf-8")
+    dst = Path(out_path)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".tmp")
+    tmp.write_text(md, encoding="utf-8")
+    tmp.replace(dst)
     return stats

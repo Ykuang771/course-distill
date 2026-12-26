@@ -11,6 +11,7 @@ from course_distill.hardware import detect_hardware
 from course_distill.pipeline import (
     align_course_dir,
     create_icourse_client,
+    extraction_status,
     ingest_icourse_course,
     ingest_local_course,
 )
@@ -65,6 +66,9 @@ def main(argv: list[str] | None = None) -> int:
     p_list = sub.add_parser("list-courses", help="[Extract] List enrolled online courses (Fudan iCourse) for an account")
     p_list.add_argument("--account", default="account1")
     p_list.add_argument("--term-offset", type=int, default=0, help="0=current term, 1=previous term, ...")
+
+    p_status = sub.add_parser("status", help="[Extract] Read the latest extraction checkpoint as JSON")
+    p_status.add_argument("--out", required=True, help="Output directory used by fetch-course or fetch-local")
 
     p_fetch = sub.add_parser("fetch-course", help="[Extract] Online course download + PPT OCR + ASR + timeline alignment")
     p_fetch.add_argument("--account", default="account1")
@@ -132,6 +136,11 @@ def main(argv: list[str] | None = None) -> int:
         courses = my_courses(vpn, offset=args.term_offset)
         print(json.dumps({"account": acc.name, "mcp_enabled": acc.mcp_enabled, "courses": courses}, ensure_ascii=False, indent=2))
         return 0
+
+    if args.cmd == "status":
+        snapshot = extraction_status(Path(args.out))
+        print(json.dumps(snapshot, ensure_ascii=False, indent=2))
+        return 0 if snapshot["checkpoint"] == "available" else 1
 
     if args.cmd == "fetch-course":
         acc = load_account(args.account)

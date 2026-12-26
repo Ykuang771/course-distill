@@ -84,25 +84,80 @@ def _adopt_renumbered_files(out_dir: Path, lectures: list[dict]) -> None:
                 continue
             text = found[-1].read_text(encoding="utf-8")
             _write_text(found[-1], re.sub(r"\A# 第 \d+ 讲", f"# 第 {idx:02d} 讲", text))
+            if folder == "transcripts":
+                timing = found[-1].with_suffix(".timing.json")
+                if timing.is_file():
+                    timing.replace(target.with_suffix(".timing.json"))
             found[-1].replace(target)
 
 
-def _load_previous_run(manifest_path: Path, course_id: str) -> tuple[dict[str, dict], list[dict]]:
-    """Lecture records (keyed by sub_id) and courseware list of an earlier run of the same course."""
+def _read_manifest(path: Path) -> dict:
     try:
-        previous = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if str(previous.get("course_id")) != str(course_id):
-            return {}, []
-        return {str(rec["sub_id"]): rec for rec in previous["lectures"]}, previous.get("courseware_extracted") or []
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}, []
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("lectures"), list):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _run_progress(selected: list[int], processed: list[dict], finalized: bool) -> dict:
+    """A checkpoint describes this invocation only, independent of any previous records."""
+    return {
+        "selected": selected,
+        "completed": [r["idx"] for r in processed if not r.get("error")],
+        "failed": [r["idx"] for r in processed if r.get("error")],
+        "pending": selected[len(processed):],
+        "finalized": finalized,
+    }
+
+
+def extraction_status(out_dir: Path) -> dict:
+    """Read a small snapshot without disclosing account details, paths or course content."""
+    m = _read_manifest(out_dir / "manifest.json")
+    if not m:
+        return {"checkpoint": "unavailable"}
+    return {
+        "checkpoint": "available",
+        "run": m.get("run"),
+        "playable_lectures": m.get("playable_lectures"),
+        "stopped_early": m.get("stopped_early", False),
+        "failed_lectures": [
+            {"idx": r["idx"], "stage": r.get("error_stage"), "error": r["error"]}
+            for r in m["lectures"] if r.get("error")
+        ],
+        "extraction_anomalies": m.get("extraction_anomalies", []),
+        "total_elapsed_sec": m.get("total_elapsed_sec"),
+    }
+
+
+def _cached_slides(ppt: Path, previous: dict, cache: Path | None = None) -> list[dict]:
+    """Treat OCR text as authoritative, restoring matching diagram paths from older runs."""
+    paths = {(s["slide_no"], s["ts"]): s.get("path", "") for s in previous.get("visual_review_slides", [])}
+    if cache and cache.is_file():
+        try:
+            cached = json.loads(cache.read_text(encoding="utf-8"))
+            paths.update({
+                (s["slide_no"], fmt_ts(s["created_sec"])): s["source_path"]
+                for s in cached if s.get("source_path")
+            })
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass  # A missing or interrupted sidecar must not block a retry.
+    slides = parse_ppt_ocr(ppt)
+    for slide in slides:
+        key = slide["slide_no"], fmt_ts(slide["created_sec"])
+        if key in paths:
+            slide["source_path"] = paths[key]
+    return slides
 
 
 def _write_transcript_zip(zip_path: Path, records: list[dict]) -> None:
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    tmp = zip_path.with_suffix(".zip.tmp")
+    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for rec in records:
             p = Path(rec["transcript_file"])
             zf.write(p, arcname=p.name)
+    tmp.replace(zip_path)
 
 
 def create_icourse_client(account: AccountConfig):
@@ -222,11 +277,19 @@ def _write_anchored_transcript(
     rows: list[dict],
 ) -> None:
     lines = [f"# 第 {lecture_idx:02d} 讲 | {date} | sub_id={sub_id} | {teacher} | {title}\n"]
+    timings = {}
     for i, row in enumerate(rows, 1):
         txt = row.get("text", "").strip()
         if not txt:
             continue
         lines.append(f"[R{i:03d}] ({fmt_ts(row['start'])}-{fmt_ts(row['end'])}) {txt}")
+        if row.get("segments"):
+            timings[f"R{i:03d}"] = row["segments"]
+    if len(lines) == 1:
+        raise ValueError("No speech was transcribed")
+    timing_path = out_path.with_suffix(".timing.json")
+    if timings or timing_path.exists():
+        _write_text(timing_path, json.dumps(timings, ensure_ascii=False))
     _write_text(out_path, "\n".join(lines) + "\n")
 
 
@@ -355,11 +418,23 @@ def ingest_icourse_course(
         if not lecture_indices or idx in lecture_indices
     ]
 
+    if not selected:
+        raise ValueError("No matching playable lectures. Check the course and --lectures range.")
+    manifest_path = out_dir / "manifest.json"
+    previous = _read_manifest(manifest_path)
+    if previous and str(previous.get("course_id")) != str(course_id):
+        raise ValueError("This output directory belongs to a different course. Use a separate --out.")
     _adopt_renumbered_files(out_dir, real_lectures)
 
     courseware_summary, _cw_texts = _extract_courseware_folder(courseware_dir, c_dir)
 
+    # Prefetch and ASR can fail concurrently on different lectures. Keep their
+    # stage and completed work separate without logging signed media URLs.
+    partial_records: dict[int, dict] = {idx: {} for idx, _ in selected}
+
     def prepare_lecture(idx: int, lec: dict) -> dict:
+        partial = partial_records[idx]
+        partial["error_stage"] = "ppt"
         sub_id = str(lec["sub_id"])
         date = lec.get("date", "unknown")
         title = lec.get("sub_title", "")
@@ -388,15 +463,16 @@ def ingest_icourse_course(
             )
             ppt_stats["kept_slides"] = len(structured_slides)
             _write_text(slides_path, json.dumps(structured_slides, ensure_ascii=False, indent=2))
-        elif slides_path.exists():
-            structured_slides = json.loads(slides_path.read_text(encoding="utf-8"))
         else:
-            structured_slides = parse_ppt_ocr(ppt_path)
+            structured_slides = _cached_slides(ppt_path, records.get(sub_id, {}), slides_path)
+        if not ppt_stats.get("skipped_cached"):
+            partial["ppt_stats"] = ppt_stats
         terms = extract_glossary_terms([s["text"] for s in structured_slides if s["text"]])
 
         raw_path = None
         audio_diag = {}
         if not tr_path.exists():
+            partial["error_stage"] = "audio"
             raw_path, audio_diag = _fetch_audio_pcm(client, course_id, sub_id, lec_dir)
 
         return {
@@ -413,16 +489,19 @@ def ingest_icourse_course(
         }
 
     asr = _build_asr_engine(chosen_engine, hw, language)
-    manifest_path = out_dir / "manifest.json"
-    records, previous_courseware = _load_previous_run(manifest_path, course_id)
+    previous_records = {str(rec["sub_id"]): rec for rec in previous.get("lectures", [])}
+    records = {}
     if not courseware_dir:
-        courseware_summary = previous_courseware
+        courseware_summary = previous.get("courseware_extracted") or []
     for idx, lec in enumerate(real_lectures, 1):
-        rec = records.get(str(lec["sub_id"]))
+        sid = str(lec["sub_id"])
+        rec = previous_records.get(sid)
         if rec:
+            records[sid] = rec
             stem = f"{idx:02d}_{lec.get('date', 'unknown')}_sid{lec['sub_id']}"
             rec.update(
                 idx=idx,
+                date=lec.get("date", "unknown"),
                 transcript_file=str(t_dir / f"{stem}.txt"),
                 ppt_ocr_file=str(p_dir / f"{stem}_ppt.txt"),
                 aligned_file=str(a_dir / f"{stem}_aligned.md"),
@@ -431,11 +510,15 @@ def ingest_icourse_course(
     consecutive_failures = 0
     stopped_early = False
 
-    def save_manifest(zip_path: Path | None = None) -> dict[str, Any]:
+    processed = []
+    selected_indices = [idx for idx, _ in selected]
+
+    def save_manifest(zip_path: Path | None = None, *, finalized: bool = False) -> dict[str, Any]:
         """Write everything known so far; called after each lecture so a crash loses nothing."""
         lectures = sorted(records.values(), key=lambda r: (r["idx"], r["date"]))
         manifest = {
             "stage": "extraction",
+            "run": _run_progress(selected_indices, processed, finalized),
             "source": "fudan_icourse",
             "course_id": str(course_id),
             "course_title": course_title,
@@ -484,6 +567,7 @@ def ingest_icourse_course(
         align_stats: dict = previous.get("align_stats", {})
 
         if not tr_path.exists() and prep["raw_path"] is not None:
+            partial_records[idx]["error_stage"] = "asr"
             samples = np.fromfile(str(prep["raw_path"]), dtype=np.float32)
             print(
                 f"[L{idx:02d}] ASR start ({len(samples)/16000:.0f}s audio, {len(prep['terms'])} PPT terms)...",
@@ -493,6 +577,7 @@ def ingest_icourse_course(
             _write_anchored_transcript(
                 tr_path, lecture_idx=idx, date=date, sub_id=sub_id, title=title, teacher=teacher, rows=rows,
             )
+            partial_records[idx].update(asr_stats=asr_stats, error_stage="align")
             md, align_stats = build_aligned_markdown(
                 lecture_idx=idx, date=date, sub_id=sub_id, title=title, teacher=teacher,
                 rows=rows, slides=prep["structured_slides"],
@@ -506,7 +591,8 @@ def ingest_icourse_course(
             if not keep_raw_audio:
                 prep["raw_path"].unlink(missing_ok=True)
         else:
-            if not aligned_path.exists() and tr_path.exists():
+            if not aligned_path.exists() or not prep["ppt_stats"].get("skipped_cached") or previous.get("error"):
+                partial_records[idx]["error_stage"] = "align"
                 align_stats = align_existing_files(tr_path, ppt_path, aligned_path, slides=prep["structured_slides"])
             print(f"[L{idx:02d}] Transcript cached: {tr_path.name}", flush=True)
 
@@ -538,14 +624,15 @@ def ingest_icourse_course(
             "glossary_terms": prep["terms"][:15],
         }
 
+    save_manifest()
     with ThreadPoolExecutor(max_workers=1) as prefetch_pool:
         futures: dict[int, Future] = {}
-        if selected:
-            first_idx, first_lec = selected[0]
-            futures[first_idx] = prefetch_pool.submit(prepare_lecture, first_idx, first_lec)
 
         for pos, (idx, lec) in enumerate(selected):
-            if pos + 1 < len(selected):
+            # At the failure threshold, wait for this result before starting another download.
+            if idx not in futures:
+                futures[idx] = prefetch_pool.submit(prepare_lecture, idx, lec)
+            if pos + 1 < len(selected) and consecutive_failures + 1 < MAX_CONSECUTIVE_FAILURES:
                 next_idx, next_lec = selected[pos + 1]
                 futures[next_idx] = prefetch_pool.submit(prepare_lecture, next_idx, next_lec)
 
@@ -554,9 +641,12 @@ def ingest_icourse_course(
                 consecutive_failures = 0
             except Exception as err:
                 consecutive_failures += 1
-                print(f"[L{idx:02d}] FAILED, continuing: {type(err).__name__}: {err}", flush=True)
+                partial = partial_records[idx]
+                print(f"[L{idx:02d}] FAILED at {partial.get('error_stage')}: {type(err).__name__}", flush=True)
                 stem = f"{idx:02d}_{lec.get('date', 'unknown')}_sid{lec['sub_id']}"
                 record = {
+                    **records.get(str(lec["sub_id"]), {}),
+                    **partial,
                     "idx": idx,
                     "date": lec.get("date", "unknown"),
                     "sub_id": str(lec["sub_id"]),
@@ -565,11 +655,12 @@ def ingest_icourse_course(
                     "transcript_file": str(t_dir / f"{stem}.txt"),
                     "ppt_ocr_file": str(p_dir / f"{stem}_ppt.txt"),
                     "aligned_file": str(a_dir / f"{stem}_aligned.md"),
-                    "error": type(err).__name__,  # the message may hold signed URLs; it is printed above
+                    "error": type(err).__name__,  # exception text can include signed URLs
                     "anomalies": ["extraction_failed"],
-                    "visual_review_slides": [],
                 }
+                record.setdefault("visual_review_slides", [])
             records[record["sub_id"]] = record
+            processed.append(record)
             stopped_early = consecutive_failures >= MAX_CONSECUTIVE_FAILURES and pos + 1 < len(selected)
             save_manifest()
             if stopped_early:
@@ -580,16 +671,16 @@ def ingest_icourse_course(
 
     finished = [
         r for r in sorted(records.values(), key=lambda r: (r["idx"], r["date"]))
-        if Path(r["transcript_file"]).is_file()
+        if not r.get("error") and Path(r["transcript_file"]).is_file()
     ]
     zip_path = None
     if finished:
         zip_path = out_dir / f"{safe_filename(course_title)}_全{len(finished)}讲完整转译稿.zip"
         _write_transcript_zip(zip_path, finished)
-    manifest = save_manifest(zip_path)
+    manifest = save_manifest(zip_path, finalized=True)
     failed = manifest["failed_lectures"]
     if failed:
-        print(f"[WARN] {len(failed)} lecture(s) failed: {[f['idx'] for f in failed]}. Run the same command again to retry them.", flush=True)
+        print(f"[WARN] Unresolved lecture(s): {[f['idx'] for f in failed]}. Check status before retrying.", flush=True)
     print(f"[DONE] Manifest: {manifest_path} | Aligned dir: {a_dir} | ZIP: {zip_path}", flush=True)
     return manifest
 
@@ -613,6 +704,11 @@ def ingest_local_course(
     for d in (t_dir, c_dir):
         d.mkdir(parents=True, exist_ok=True)
 
+    manifest_path = out_dir / "manifest.json"
+    previous = _read_manifest(manifest_path)
+    if previous and previous.get("source") != "local_media":
+        raise ValueError("This output directory belongs to an online course. Use a separate --out.")
+    previous_by_file = {r["source_file"]: r for r in previous.get("lectures", [])}
     courseware_summary, cw_texts = _extract_courseware_folder(slides_dir, c_dir)
     global_terms = extract_glossary_terms(cw_texts, max_terms=30) if cw_texts else []
 
@@ -633,14 +729,45 @@ def ingest_local_course(
     asr = _build_asr_engine(chosen_engine, hw, language)
     records = []
     t_all = time.monotonic()
+    indices = list(range(1, len(files) + 1))
+    manifest = {
+        "source": "local_media",
+        "course_title": course_title,
+        "hardware": hw.to_dict(),
+        "asr_engine": chosen_engine,
+        "courseware_extracted": courseware_summary,
+        "glossary_terms": global_terms[:15],
+    }
 
+    def save_manifest(zip_path: Path | None = None, *, finalized: bool = False) -> None:
+        # Preserve stats for later files if this retry is interrupted midway.
+        pending = [
+            previous_by_file[str(mf)] for idx, mf in enumerate(files, 1)
+            if idx > len(records) and previous_by_file.get(str(mf), {}).get("idx") == idx
+        ]
+        manifest.update(
+            lectures=records + pending,
+            run=_run_progress(indices, records, finalized),
+            total_elapsed_sec=round(time.monotonic() - t_all, 1),
+            transcript_zip=str(zip_path or ""),
+            failed_lectures=[
+                {"idx": r["idx"], "source_file": r["source_file"], "error": r["error"]}
+                for r in records + pending if r.get("error")
+            ],
+        )
+        _write_text(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2))
+
+    save_manifest()
     for idx, mf in enumerate(files, 1):
         tr_path = t_dir / f"{idx:02d}_{safe_filename(mf.stem)}.txt"
-        asr_stats: dict = {"skipped_cached": True}
+        old = previous_by_file.get(str(mf), {})
+        asr_stats: dict = {**old.get("asr_stats", {}), "skipped_cached": True}
         record = {"idx": idx, "source_file": str(mf), "transcript_file": str(tr_path)}
+        stage = "decode"
         try:
             if not tr_path.exists():
                 samples = _decode_local_media_to_pcm(mf)
+                stage = "asr"
                 print(f"[L{idx:02d}] Transcribing {mf.name} ({len(samples)/16000:.0f}s)...", flush=True)
                 rows, asr_stats = asr.transcribe_pcm(samples, terms=global_terms)
                 _write_anchored_transcript(
@@ -651,31 +778,19 @@ def ingest_local_course(
         except Exception as err:
             print(f"[L{idx:02d}] FAILED, continuing: {mf.name}: {type(err).__name__}: {err}", flush=True)
             record["error"] = type(err).__name__
+            record["error_stage"] = stage
         record["asr_stats"] = asr_stats if "error" not in record else {}
         records.append(record)
+        save_manifest()
 
     asr.unload()
-    finished = [r for r in records if Path(r["transcript_file"]).is_file()]
+    finished = [r for r in records if not r.get("error") and Path(r["transcript_file"]).is_file()]
     zip_path = None
     if finished:
         zip_path = out_dir / f"{safe_filename(course_title)}_全{len(finished)}讲完整转译稿.zip"
         _write_transcript_zip(zip_path, finished)
 
-    manifest = {
-        "source": "local_media",
-        "course_title": course_title,
-        "hardware": hw.to_dict(),
-        "asr_engine": chosen_engine,
-        "total_elapsed_sec": round(time.monotonic() - t_all, 1),
-        "courseware_extracted": courseware_summary,
-        "glossary_terms": global_terms[:15],
-        "transcript_zip": str(zip_path or ""),
-        "failed_lectures": [
-            {"idx": r["idx"], "source_file": r["source_file"], "error": r["error"]} for r in records if r.get("error")
-        ],
-        "lectures": records,
-    }
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    save_manifest(zip_path, finalized=True)
     return manifest
 
 
@@ -683,9 +798,12 @@ def align_course_dir(transcripts_dir: Path, ppt_ocr_dir: Path, out_dir: Path) ->
     """Batch-align an existing directory of anchored transcripts and PPT OCR dumps into aligned/*.md."""
     out_dir.mkdir(parents=True, exist_ok=True)
     summary = []
+    manifest = _read_manifest(Path(ppt_ocr_dir).parent / "manifest.json")
+    previous = {Path(r["ppt_ocr_file"]).name: r for r in manifest.get("lectures", []) if r.get("ppt_ocr_file")}
     for tr in sorted(Path(transcripts_dir).glob("*.txt")):
         ppt = Path(ppt_ocr_dir) / f"{tr.stem}_ppt.txt"
         dst = out_dir / f"{tr.stem}_aligned.md"
-        stats = align_existing_files(tr, ppt, dst)
+        slides = _cached_slides(ppt, previous[ppt.name]) if ppt.name in previous else None
+        stats = align_existing_files(tr, ppt, dst, slides=slides)
         summary.append({"transcript": tr.name, "aligned": str(dst), **stats})
     return summary

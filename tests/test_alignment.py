@@ -62,6 +62,30 @@ class Placement(unittest.TestCase):
 
 
 class PptOcrFile(unittest.TestCase):
+    def test_realign_keeps_clip_boundaries_and_skipped_anchor_numbers(self):
+        row = row_from_subclips(
+            {"start": 0, "end": 60, "subclip_starts": [0, 30]}, {0: "hello", 1: "there"}
+        )
+        rows = [{"text": ""}, row]
+        with tempfile.TemporaryDirectory() as tmp:
+            ppt, tr, out = (Path(tmp) / n for n in ("l_ppt.txt", "l.txt", "l.md"))
+            slides = pipeline._write_ppt_ocr_md(ppt, **META, slides=[
+                SlideOCRResult(1, 0, "Apoptosis: single cell", "done", diagram_candidate=True),
+                SlideOCRResult(2, 30, "Apoptosis: single cell. membrane intact", "done"),
+            ])
+            pipeline._write_anchored_transcript(tr, **META, teacher="x", rows=rows)
+            original, _ = build_aligned_markdown(**META, teacher="x", rows=rows, slides=slides)
+            stats = align_existing_files(tr, ppt, out)
+            self.assertEqual(stats["slides_embedded"], 2)
+            self.assertEqual(original.count("[R002]"), 2)
+            self.assertEqual(out.read_text(encoding="utf-8"), original)
+
+            tr.write_text(tr.read_text(encoding="utf-8").replace("hello there", "edited"), encoding="utf-8")
+            align_existing_files(tr, ppt, out)
+            self.assertIn("[R002] (00:00:00-00:01:00) edited", out.read_text(encoding="utf-8"))
+            tr.with_suffix(".timing.json").write_text("{", encoding="utf-8")
+            self.assertEqual(align_existing_files(tr, ppt, out)["rows"], 1)
+
     def test_diagram_and_revisit_survive_the_round_trip(self):
         slides = [
             SlideOCRResult(1, 5, "Cell cycle overview", "done", "a.jpg", False, [300]),

@@ -10,7 +10,7 @@ from unittest import mock
 
 import numpy as np
 
-from course_distill import pipeline
+from course_distill import cli, pipeline
 from course_distill.accounts import AccountConfig
 from course_distill.engines.ocr_fast import SlideOCRResult, courseware_output_names
 
@@ -91,6 +91,63 @@ class CourseRun(unittest.TestCase):
         self.assertTrue(manifest["stopped_early"])
         self.assertEqual(len(manifest["failed_lectures"]), 3)
         self.assertEqual(manifest["transcript_zip"], "")
+        self.assertEqual(manifest["run"]["pending"], [4, 5])
+        self.assertEqual(manifest["run"]["failed"], [1, 2, 3])
+        self.assertTrue(manifest["run"]["finalized"])
+        self.assertEqual(len(self.names("ppt_ocr")), 3)
+
+    def test_partial_retry_distinguishes_run_from_unresolved_course_failures(self):
+        self.broken = {101, 103}
+        self.run_course()
+        self.broken.clear()
+        self.run_course(lecture_indices=[3])
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream):
+            self.assertEqual(cli.main(["status", "--out", str(self.out)]), 0)
+        status = json.loads(stream.getvalue())
+        self.assertEqual(status["run"]["completed"], [3])
+        self.assertEqual(status["run"]["failed"], [])
+        self.assertEqual([f["idx"] for f in status["failed_lectures"]], [1])
+        self.assertEqual(status["failed_lectures"][0]["stage"], "audio")
+        self.assertNotIn("account", stream.getvalue())
+
+    def test_legacy_diagram_paths_survive_resume_and_batch_alignment(self):
+        first = self.run_course(lecture_indices=[1])["lectures"][0]
+        sidecar = next((self.out / "_work").glob("*/slides.json"))
+        sidecar.unlink()
+        again = self.run_course(lecture_indices=[1])["lectures"][0]
+        self.assertEqual(first["visual_review_slides"], again["visual_review_slides"])
+        pipeline.align_course_dir(self.out / "transcripts", self.out / "ppt_ocr", self.out / "aligned")
+        self.assertIn("2.jpg", Path(again["aligned_file"]).read_text(encoding="utf-8"))
+
+    def test_alignment_failure_is_retried_without_retranscribing(self):
+        with mock.patch.object(pipeline, "build_aligned_markdown", side_effect=OSError):
+            first = self.run_course(lecture_indices=[1])
+        self.assertEqual(first["transcript_zip"], "")
+        self.assertEqual(first["lectures"][0]["error_stage"], "align")
+        again = self.run_course(lecture_indices=[1])
+        self.assertEqual(again["lectures"][0]["asr_stats"]["audio_sec"], 3600)
+        self.assertEqual(self.fetched, [])
+        self.assertEqual(again["failed_lectures"], [])
+        self.assertTrue(Path(again["lectures"][0]["aligned_file"]).is_file())
+
+    def test_unavailable_replay_does_not_duplicate_a_lecture_number(self):
+        self.run_course()
+        self.lectures[1]["has_playback"] = False
+        manifest = self.run_course()
+        self.assertEqual([r["idx"] for r in manifest["lectures"]], [1, 2, 3, 4])
+        self.assertEqual(len(manifest["no_playback_entries"]), 1)
+        self.assertEqual(self.fetched, [])
+        with zipfile.ZipFile(manifest["transcript_zip"]) as zf:
+            self.assertEqual(len(zf.namelist()), 4)
+
+    def test_invalid_selection_preserves_manifest(self):
+        self.run_course()
+        path = self.out / "manifest.json"
+        before = path.read_bytes()
+        with self.assertRaises(ValueError):
+            self.run_course(lecture_indices=[90])
+        self.assertEqual(before, path.read_bytes())
 
     def test_incremental_run_keeps_the_other_lectures(self):
         full = self.run_course()
@@ -123,6 +180,46 @@ class CourseRun(unittest.TestCase):
 
 
 class LocalRun(unittest.TestCase):
+    def test_status_during_local_run_and_after_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            media = Path(tmp) / "media"
+            media.mkdir()
+            for name in ("a.wav", "b.wav"):
+                (media / name).touch()
+            self.assertEqual(pipeline.extraction_status(out)["checkpoint"], "unavailable")
+            checkpoints = []
+
+            def decode(path):
+                checkpoints.append(pipeline.extraction_status(out)["run"])
+                if len(checkpoints) == 1:
+                    raise OSError("unreadable")
+                return np.zeros(16000, dtype=np.float32)
+
+            args = ["fetch-local", "--media", str(media), "--out", str(out), "--engine", "cpu"]
+            with mock.patch.object(pipeline, "_build_asr_engine", return_value=FakeASR()), \
+                    mock.patch.object(pipeline, "_decode_local_media_to_pcm", decode), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(args), 1)
+                self.assertEqual(cli.main(args), 0)
+            self.assertEqual(len(checkpoints), 3)
+            self.assertEqual(checkpoints[1]["failed"], [1])
+            self.assertEqual(checkpoints[1]["pending"], [2])
+            self.assertFalse(checkpoints[1]["finalized"])
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["run"]["completed"], [1, 2])
+            self.assertTrue(manifest["run"]["finalized"])
+            self.assertEqual(manifest["lectures"][1]["asr_stats"]["audio_sec"], 3600)
+
+    def test_empty_asr_output_is_not_cached_as_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "empty.txt"
+            with self.assertRaises(ValueError):
+                pipeline._write_anchored_transcript(
+                    path, lecture_idx=1, date="local", sub_id="1", title="a", teacher="b", rows=[]
+                )
+            self.assertFalse(path.exists())
+
     def test_unreadable_file_is_reported_and_skipped(self):
         def decode(path):
             if path.stem == "bad":
