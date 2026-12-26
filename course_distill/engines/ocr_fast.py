@@ -13,7 +13,7 @@ import os
 import re
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -21,9 +21,9 @@ from PIL import Image
 
 from course_distill.engines.ppt_dedup import (
     clean_ppt_text,
+    collapse_text_subset,
     compute_dhash,
     dedup_dhash,
-    dedup_text_subset,
     is_invalid_page,
     match_garbage,
 )
@@ -38,6 +38,7 @@ class SlideOCRResult:
     status: str  # done | dedup_dropped | subset_dropped | invalid | failed
     source_path: str = ""
     diagram_candidate: bool = False
+    revisits: list[int] = field(default_factory=list)  # later times this slide was shown again
 
 
 _WORKER_OCR = None
@@ -101,11 +102,16 @@ def deduplicate_slide_images(
     items: list[tuple[int, int, Path]],
     *,
     dhash_threshold: int = 4,
-) -> tuple[list[tuple[int, int, Path]], int]:
-    """Deduplicate chronologically ordered slide images via MD5 + garbage catalog + pairwise dHash."""
+) -> tuple[list[tuple[int, int, Path]], int, list[tuple[int, int]]]:
+    """Deduplicate chronologically ordered slide images via MD5 + garbage catalog + pairwise dHash.
+
+    Returns ``(survivors, dropped count, shown)``. ``shown`` lists every non-garbage
+    capture as ``(created_sec, index of the surviving slide it shows)``.
+    """
     unique_items: list[tuple[int, int, Path]] = []
     hashes: list[str | None] = []
-    seen_md5: set[str] = set()
+    seen_md5: dict[str, int] = {}
+    captures: list[tuple[int, int]] = []  # (created_sec, position in unique_items)
     dropped = 0
 
     for idx, created_sec, path in items:
@@ -117,23 +123,25 @@ def deduplicate_slide_images(
         md5 = hashlib.md5(raw).hexdigest()
         if md5 in seen_md5:
             dropped += 1
+            captures.append((created_sec, seen_md5[md5]))
             continue
-        seen_md5.add(md5)
+        seen_md5[md5] = len(unique_items)
+        captures.append((created_sec, len(unique_items)))
         unique_items.append((idx, created_sec, path))
         hashes.append(compute_dhash(raw))
 
     if not unique_items:
-        return [], dropped
+        return [], dropped, []
 
     garbage_idx = set(match_garbage(hashes))
     kept_after_garbage = [i for i in range(len(unique_items)) if i not in garbage_idx]
     dropped += len(garbage_idx)
 
     if not kept_after_garbage:
-        return [], dropped
+        return [], dropped, []
 
     sub_hashes = [hashes[i] for i in kept_after_garbage]
-    dup_rel = set(dedup_dhash(sub_hashes, threshold=dhash_threshold))
+    dup_rel = dedup_dhash(sub_hashes, threshold=dhash_threshold)
     dropped += len(dup_rel)
 
     survivors = [
@@ -141,7 +149,31 @@ def deduplicate_slide_images(
         for rel_i in range(len(kept_after_garbage))
         if rel_i not in dup_rel
     ]
-    return survivors, dropped
+    shows = {
+        pos: unique_items[kept_after_garbage[dup_rel.get(rel_i, rel_i)]][0]
+        for rel_i, pos in enumerate(kept_after_garbage)
+    }
+    shown = [(sec, shows[pos]) for sec, pos in captures if pos in shows]
+    return survivors, dropped, shown
+
+
+def _record_revisits(
+    results: list[SlideOCRResult],
+    shown: list[tuple[int, int]],
+    merged_into: dict[int, int],
+) -> None:
+    """Note on each kept slide when the instructor came back to it after showing another one."""
+    kept = {r.index: r for r in results if r.status == "done"}
+    current: int | None = None
+    seen: set[int] = set()
+    for sec, idx in shown:
+        idx = merged_into.get(idx, idx)
+        if idx not in kept:
+            continue
+        if idx != current and idx in seen and sec > kept[idx].created_sec:
+            kept[idx].revisits.append(int(sec))
+        seen.add(idx)
+        current = idx
 
 
 def ocr_slide_images(
@@ -154,7 +186,7 @@ def ocr_slide_images(
     collapse_animations: bool = True,
 ) -> tuple[list[SlideOCRResult], dict]:
     """Deduplicate, OCR, collapse animation builds, and flag diagram/formula slides."""
-    survivors, dedup_dropped = deduplicate_slide_images(items, dhash_threshold=dhash_threshold)
+    survivors, dedup_dropped, shown = deduplicate_slide_images(items, dhash_threshold=dhash_threshold)
     results: list[SlideOCRResult] = []
     done = invalid = failed = 0
 
@@ -212,16 +244,25 @@ def ocr_slide_images(
 
     # Stage 4: Collapse progressive animation reveals (e.g., bullet 1 -> bullet 1+2 -> bullet 1+2+3)
     subset_dropped = 0
+    merged_into: dict[int, int] = {}
     if collapse_animations:
         done_rows = [r for r in results if r.status == "done" and r.text.strip()]
         if len(done_rows) >= 2:
-            kept_dicts = dedup_text_subset([{"idx": r.index, "text": r.text} for r in done_rows])
-            kept_ids = {d["idx"] for d in kept_dicts}
+            kept_dicts, merged = collapse_text_subset(
+                [{"idx": r.index, "text": r.text, "created_sec": r.created_sec} for r in done_rows]
+            )
+            merged_into = {done_rows[a].index: done_rows[b].index for a, b in merged.items()}
+            kept_ids = {d["idx"]: d["created_sec"] for d in kept_dicts}
             for r in results:
                 if r.status == "done" and r.text.strip() and r.index not in kept_ids:
                     r.status = "subset_dropped"
                     subset_dropped += 1
                     done -= 1
+                elif r.index in kept_ids:
+                    r.created_sec = kept_ids[r.index]
+            results.sort(key=lambda r: (r.created_sec, r.index))
+
+    _record_revisits(results, shown, merged_into)
 
     diagram_count = sum(1 for r in results if r.status == "done" and r.diagram_candidate)
     stats = {
@@ -270,6 +311,22 @@ def extract_pdf_text_fast(
         pages.append({"page": i, "method": method, "text": txt})
     doc.close()
     return pages
+
+
+def courseware_output_names(files: list[Path]) -> dict[Path, str]:
+    """Pick a distinct ``.md`` name per PDF/PPTX; same-named files must not overwrite each other."""
+    files = [f for f in files if f.suffix.lower() in (".pdf", ".pptx")]
+    stems = Counter(f.stem.lower() for f in files)
+    names: dict[Path, str] = {}
+    used: set[str] = set()
+    for f in files:
+        base = f.stem if stems[f.stem.lower()] == 1 else f.name
+        name, n = f"{base}.md", 2
+        while name.lower() in used:
+            name, n = f"{base}_{n}.md", n + 1
+        used.add(name.lower())
+        names[f] = name
+    return names
 
 
 def extract_pptx_text_fast(pptx_path: Path | str) -> list[dict]:

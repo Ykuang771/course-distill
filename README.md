@@ -113,7 +113,7 @@ course-distill fetch-course --account account2 --course-id <COURSE_ID> --out ".\
 
 ## ⚙️ 阶段一：提取（Extraction）—— 本地算力榨取无损语料
 
-提取阶段由 `course-distill` CLI 独立完成，不消耗任何云端大模型 Token，专为**高吞吐、零崩盘、时间轴对齐**设计：
+语音转写和 OCR 都在本机执行。你可以自己运行，也可以让有终端权限的 AI Agent 启动、跟踪进度、排查失败并验收。CLI 本身不会启动 AI，使用云端 Agent 监管时会产生相应的模型用量。
 
 ### 1. 核心亮点：时间轴多模态对齐（`aligned/*.md`）
 过去语音转译稿和 PPT OCR 是割裂的两个文件——老师在录音里说**「看这一页中间这个表，考试一定考」**时，AI 根本不知道老师指的哪一页。
@@ -128,9 +128,11 @@ course-distill fetch-course --account account2 --course-id <COURSE_ID> --out ".\
 [R029] (00:51:46-00:53:40) 这里呢是这个凋亡和坏死之间的比较表，大家一定要重点掌握……
 ```
 
-### 2. 工业级稳健流水线
+新转写把切片时间保存在 `transcripts/*.timing.json`。如果老师在一段话中间翻页，对齐稿会在附近的切片边界拆段，各段沿用同一编号。翻回旧页时会插入「翻回此页」标记。重新运行 `align` 时保留同名时间文件即可复用切片。旧稿没有切片时间，只能整段对齐。
+
+### 2. 预取与断点续跑
 - **严格 1-ahead 重叠预取**：GPU 转译第 $N$ 讲时，后台单预取通道刚好并行完成第 $N+1$ 讲的 PPT 下载、多进程 CPU OCR 与音频拉取，消除双线程抢核与并发打爆 CDN 风险。
-- **3 次自愈重试 + MP4 自动回退**：在线 AAC-Range 分片提取偶发断包时，自动用独立克隆会话按 `aac_auto → aac_auto → mp4` 重试恢复，整学期 15–36 讲长跑不断链。
+- **音频下载重试**按 `aac_auto → aac_auto → mp4` 最多尝试三次。在线提取连续三讲失败且还有后续讲次时暂停。本地提取遇到坏文件会继续处理后面的文件。
 - **断点续传与增量提取**：已完成的单讲转译稿与 PPT OCR 自动命中缓存，支持 `--lectures "35,36"` 只提取最新新增讲次。
 
 ---
@@ -150,7 +152,7 @@ course-distill fetch-course --account account2 --course-id <COURSE_ID> --out ".\
 
 ## 🖥️ 全平台五档硬件自适应（不再挑电脑！）
 
-不管你是 RTX 50/40 系游戏本、老旧 4–6 GB 显卡、Apple Silicon MacBook，还是完全没独显的轻薄本，运行一条命令即可自动探测硬件、匹配对应 CUDA/MLX/ONNX 引擎并完成安装：
+安装向导会探测硬件并匹配 CUDA 或 ONNX 引擎。Apple Silicon 和纯 CPU 设备默认使用 SenseVoice。
 
 ```powershell
 # 1. 查看为你这台电脑自动匹配的档位、依赖安装与模型预拉取方案（演练模式，不动环境）
@@ -172,7 +174,7 @@ course-distill doctor
 | **Tier 1 (`cuda_high`)** | NVIDIA ≥12 GB（RTX 3060 12G / 4080 / 4090 / 5080+） | `Qwen3-ASR-1.7B` BF16 `B=16`（自动匹配 `cu128` / `cu124`）+ 多进程 CPU OCR | **~1.8–2.2 分钟** |
 | **Tier 2 (`cuda_mid`)** | NVIDIA 8 GB（RTX 4060 / 4070 / **5070 Laptop**） | `Qwen3-ASR-1.7B` BF16 `B=12`（实测物理甜点，6.51 GB 峰值显存）+ 8 进程 0 显存 OCR | **~2.4 分钟** |
 | **Tier 3 (`cuda_low`)** | NVIDIA 4–6 GB（GTX 1650 / RTX 2060 / 3050 / 4050） | 自动切 **`Qwen3-ASR-0.6B`** BF16 `B=8`（~2.8 GB 峰值显存，绝不 OOM） | **~1.5–2.5 分钟** |
-| **Tier 4 (`apple_silicon`)** | MacBook M1 / M2 / M3 / M4 | 自动安装 `MLX` + `SenseVoice-ONNX`（零 CUDA 依赖，macOS Keychain 存凭据） | **~3–5 分钟** |
+| **Tier 4 (`apple_silicon`)** | MacBook M1 / M2 / M3 / M4 | 自动走 `SenseVoice-ONNX`（零 CUDA 依赖，免装 PyTorch） | **~3–5 分钟** |
 | **Tier 5 (`cpu_only`)** | 无独显轻薄本 / Intel & AMD 核显（Win / Linux） | **免装 5 GB PyTorch！** 自动走 `sherpa-onnx` **`SenseVoice-Small` INT8**（非自回归纯 CPU **15–30× 实时**） | **~4–6 分钟** |
 
 > 🌐 **国内网络友好**：自动优先从 **ModelScope** 拉取模型权重，告别 HuggingFace 下载卡死；**通用本地源支持**：除复旦 iCourse 外，`fetch-local` 可直接提取**任何学校 / B站 / 网课的本地视频、录音与 PDF/PPTX**！
@@ -208,6 +210,24 @@ course-distill setup --apply      # 自动按硬件装依赖 + 从 ModelScope �
 course-distill doctor             # 检查 ffmpeg、CUDA/ONNX、模型缓存与账号就绪状态
 ```
 
+### 让 AI 跟到提取完成（推荐）
+
+用能操作本机终端、等待长任务的 Agent 打开本仓库，替换课程名和目录后直接发给它这段话。
+
+> 按仓库里的 `SKILL.md` 帮我提取《示例专业课》所有可回放讲次，写到 `./outputs/my_course`。请先自检，自己启动并持续跟进，遇到错误先定位原因，再用原目录补跑。完成后核对讲次、转写、PPT、对齐稿和 ZIP，列出缺讲及原因。这次只做提取。
+
+本地录音可以把第一句换成「提取 `./recordings` 的全部录音和 `./slides` 的课件，写到 `./outputs/local_course`」。需要四件套时，把最后一句换成「验收后继续蒸馏」。保持 Agent 会话可运行。会话中断后，先确认原进程是否仍在运行，同一目录只启动一个提取任务。
+
+运行中可以在另一个终端查看进度。
+
+```powershell
+course-distill status --out ".\outputs\my_course"
+```
+
+- `run.completed`、`run.failed`、`run.pending` 分别列出本次已完成、失败和还没出结果的讲次。如果第 1 至 3 讲连续失败，第 4、5 讲因提前停止未处理，补跑时要覆盖全部 5 讲。
+- 进度在进入讲次循环和每讲结束时更新。检查进程和日志才能判断任务是否还在运行。`run.finalized` 表示本次已收尾，仍要检查 `failed_lectures` 和 `stopped_early`。旧版清单会显示 `run: null`。
+- `fetch-course` 和 `fetch-local` 在清单中仍有失败讲次时返回退出码 1。修复根因后用相同参数、相同输出目录重跑即可复用已完成的转写。在线增量更新会保留其他可回放讲次的记录，单独补跑时也要检查本次范围之外的历史失败。
+
 ### ⚙️ 阶段一：提取（Extraction · CLI 产出标准语料）
 ```powershell
 # 1) 复旦 iCourse 在线课程提取（绑定账号 → 查课表 → 批量提取+对齐）
@@ -218,8 +238,9 @@ course-distill fetch-course --course-id <COURSE_ID> --out ".\outputs\my_course"
 # 2) 增量更新（只补提最新两讲，已有讲次自动跳过）+ 顺带提取本地官方课件
 course-distill fetch-course --course-id <COURSE_ID> --lectures "35,36" --courseware-dir ".\slides" --out ".\outputs\my_course"
 
-# 3) 纯英文课极速模式 / 强制指定轻量化引擎
-course-distill fetch-course --course-id <COURSE_ID> --engine whisper-turbo --out ".\outputs\en_course"
+# 3) 英文课程（Whisper 需要 CUDA，默认自动识别语言。Qwen 默认中文，SenseVoice 始终自动识别）
+uv pip install -e ".[whisper]"                       # Whisper 为可选引擎，首次使用前安装
+course-distill fetch-course --course-id <COURSE_ID> --engine whisper-turbo --language en --out ".\outputs\en_course"
 
 # 4) 通用本地模式（任何高校 / B站 / 考研网课：本地音视频 + PDF/PPTX）
 course-distill fetch-local --media ".\recordings" --slides ".\slides" --title "MyCourse" --out ".\outputs\my_course"

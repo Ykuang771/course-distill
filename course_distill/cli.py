@@ -6,11 +6,12 @@ import json
 from pathlib import Path
 
 from course_distill.accounts import list_accounts, load_account, migrate_from_legacy
-from course_distill.engines.ocr_fast import extract_pdf_text_fast, extract_pptx_text_fast
+from course_distill.engines.ocr_fast import courseware_output_names, extract_pdf_text_fast, extract_pptx_text_fast
 from course_distill.hardware import detect_hardware
 from course_distill.pipeline import (
     align_course_dir,
     create_icourse_client,
+    extraction_status,
     ingest_icourse_course,
     ingest_local_course,
 )
@@ -66,11 +67,15 @@ def main(argv: list[str] | None = None) -> int:
     p_list.add_argument("--account", default="account1")
     p_list.add_argument("--term-offset", type=int, default=0, help="0=current term, 1=previous term, ...")
 
+    p_status = sub.add_parser("status", help="[Extract] Read the latest extraction checkpoint as JSON")
+    p_status.add_argument("--out", required=True, help="Output directory used by fetch-course or fetch-local")
+
     p_fetch = sub.add_parser("fetch-course", help="[Extract] Online course download + PPT OCR + ASR + timeline alignment")
     p_fetch.add_argument("--account", default="account1")
     p_fetch.add_argument("--course-id", required=True)
     p_fetch.add_argument("--out", required=True, help="Output directory for aligned/, transcripts/, ppt_ocr/, ZIP & manifest")
     p_fetch.add_argument("--engine", default=None, help="qwen3-asr-1.7b | qwen3-asr-0.6b | sensevoice-onnx | whisper-turbo | whisper-large-v3")
+    p_fetch.add_argument("--language", default=None, choices=("auto", "zh", "en"), help="Speech language for qwen/whisper engines (default: qwen=zh, whisper=auto)")
     p_fetch.add_argument("--lectures", default=None, help="Optional subset, e.g. '1-5,35,36'")
     p_fetch.add_argument("--courseware-dir", default=None, help="Optional folder of local PDF/PPTX slides")
     p_fetch.add_argument("--keep-audio", action="store_true")
@@ -81,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
     p_local.add_argument("--title", default="LocalCourse", help="Course title for outputs and ZIP")
     p_local.add_argument("--slides", default=None, help="Optional local folder of PDF/PPTX courseware")
     p_local.add_argument("--engine", default=None, help="qwen3-asr-1.7b | qwen3-asr-0.6b | sensevoice-onnx | whisper-turbo")
+
+    p_local.add_argument("--language", default=None, choices=("auto", "zh", "en"), help="Speech language for qwen/whisper engines (default: qwen=zh, whisper=auto)")
 
     p_align = sub.add_parser("align", help="[Extract] Post-hoc fuse existing transcripts/ + ppt_ocr/ into timeline-aligned markdown")
     p_align.add_argument("--transcripts", required=True, help="Directory of anchored [R###] transcript .txt files")
@@ -130,9 +137,14 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"account": acc.name, "mcp_enabled": acc.mcp_enabled, "courses": courses}, ensure_ascii=False, indent=2))
         return 0
 
+    if args.cmd == "status":
+        snapshot = extraction_status(Path(args.out))
+        print(json.dumps(snapshot, ensure_ascii=False, indent=2))
+        return 0 if snapshot["checkpoint"] == "available" else 1
+
     if args.cmd == "fetch-course":
         acc = load_account(args.account)
-        ingest_icourse_course(
+        manifest = ingest_icourse_course(
             account=acc,
             course_id=str(args.course_id),
             out_dir=Path(args.out),
@@ -140,18 +152,20 @@ def main(argv: list[str] | None = None) -> int:
             lecture_indices=_parse_indices(args.lectures),
             keep_raw_audio=args.keep_audio,
             courseware_dir=Path(args.courseware_dir) if args.courseware_dir else None,
+            language=args.language,
         )
-        return 0
+        return 1 if manifest["failed_lectures"] else 0
 
     if args.cmd == "fetch-local":
-        ingest_local_course(
+        manifest = ingest_local_course(
             media_dir=Path(args.media),
             out_dir=Path(args.out),
             course_title=args.title,
             slides_dir=Path(args.slides) if args.slides else None,
             engine_name=args.engine,
+            language=args.language,
         )
-        return 0
+        return 1 if manifest["failed_lectures"] else 0
 
     if args.cmd == "align":
         res = align_course_dir(Path(args.transcripts), Path(args.ppt_ocr), Path(args.out))
@@ -163,16 +177,17 @@ def main(argv: list[str] | None = None) -> int:
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
         files = [src] if src.is_file() else sorted(src.rglob("*"))
+        names = courseware_output_names(files)
         summary = []
         for f in files:
             if f.suffix.lower() == ".pdf":
                 pages = extract_pdf_text_fast(f, use_gpu=args.gpu)
-                dst = out / f"{f.stem}.md"
+                dst = out / names[f]
                 dst.write_text("\n\n".join(f"## Page {p['page']} [{p['method']}]\n{p['text']}" for p in pages), encoding="utf-8")
                 summary.append({"file": f.name, "pages": len(pages), "out": str(dst)})
             elif f.suffix.lower() == ".pptx":
                 slides = extract_pptx_text_fast(f)
-                dst = out / f"{f.stem}.md"
+                dst = out / names[f]
                 dst.write_text("\n\n".join(f"## Slide {s['page']}\n{s['text']}" for s in slides), encoding="utf-8")
                 summary.append({"file": f.name, "pages": len(slides), "out": str(dst)})
         print(json.dumps(summary, ensure_ascii=False, indent=2))

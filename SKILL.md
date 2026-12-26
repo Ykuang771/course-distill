@@ -2,9 +2,9 @@
 name: course-distill
 description: >
   Two-stage AI-first university course Extraction + Distillation pipeline
-  (5-tier hardware adaptive: NVIDIA CUDA 12G/8G/4-6G, Apple Silicon MLX, or
+  (5-tier hardware adaptive: NVIDIA CUDA 12G/8G/4-6G, Apple Silicon ONNX, or
   CPU-only SenseVoice-ONNX). Cleanly separates:
-  Stage 1 — Extraction (提取): local CLI/compute converts online lectures
+  Stage 1 — Supervise extraction (提取、监控、排错、补跑与验收). The local CLI converts online lectures
   (e.g., Fudan iCourse with optional MCP hooks) or ANY local audio/video/PDF
   into lossless OCR, anchored [R###] ASR transcripts, timeline-aligned
   multimodal markdown (aligned/*.md), and anomaly-checked manifest.json;
@@ -18,7 +18,7 @@ description: >
 # Course Distill — 两阶段流程：「提取（Extraction） + 蒸馏（Distillation）」
 
 ## Core Architecture: Clean Two-Stage Decoupling
-- **Stage 1 · Extraction（提取 · 本地脚本与算力）**: Turns raw video/audio, classroom PPT captures, and PDF/PPTX slides into lossless, timestamp-anchored, timeline-aligned machine-readable corpus (`aligned/*.md`, `transcripts/*.txt`, `ppt_ocr/*.txt`, `courseware_text/*.md`, `manifest.json`). Zero cloud LLM tokens spent.
+- **Stage 1 · Extraction（提取 · 本地脚本与算力）**: Supervise the local CLI through verification. ASR and OCR run locally. The supervising Agent may consume model tokens.
 - **Stage 2 · Distillation（蒸馏 · AI 把提取信息拿来用）**: Parallel `research` subagents read the entire course holistically (zero per-lecture summaries!), visually verify flagged diagram slides, reconcile cross-lecture contradictions/errata, and distill the 4 standard deliverables.
 - **Composable modes**: Run **Extraction + Distillation** end-to-end, **Extraction only** (batch/incremental capture), or **Distillation only** (directly consume an existing extracted folder or re-distill after adding new slides/past exams).
 - **No unsolicited study plans**: Never generate a day-by-day study schedule unless explicitly requested.
@@ -28,9 +28,9 @@ Run `course-distill probe-hw` or `course-distill doctor` to inspect the active m
 - **NVIDIA ≥12 GB (`tier1_cuda_high`)**: `qwen3-asr-1.7b` BF16 `B=16`
 - **NVIDIA 7.5–11.5 GB (`tier2_cuda_mid`)**: `qwen3-asr-1.7b` BF16 `B=12` (~41x realtime, 6.5 GB peak VRAM) + multi-process 0-VRAM CPU RapidOCR + PyMuPDF (<0.1s/PDF)
 - **NVIDIA 4–6 GB (`tier3_cuda_low`)**: `qwen3-asr-0.6b` BF16 `B=8` (~2.8 GB peak VRAM)
-- **Apple Silicon (`tier4_apple_silicon`)**: `MLX` / `sensevoice-onnx`
+- **Apple Silicon (`tier4_apple_silicon`)**: `sensevoice-onnx` (no PyTorch required)
 - **CPU-only laptops (`tier5_cpu_only`)**: `sensevoice-onnx` (INT8 via `sherpa-onnx`, 15–30x realtime, zero PyTorch required)
-- Use `--engine whisper-turbo` only for pure-English courses.
+- Use `--engine whisper-turbo --language en` only for pure-English courses (install once: `uv pip install -e ".[whisper]"`).
 
 ## Accounts & Optional MCP Routing
 - Default single account (`account1`) works out of the box via `course-distill login` (encrypted outside Git). Additional named accounts (`--account <name>`) are purely optional.
@@ -42,6 +42,7 @@ Run `course-distill probe-hw` or `course-distill doctor` to inspect the active m
 ## Stage 1: Extraction（提取 — OCR、语音转译与时间轴对齐）
 
 ### Step 1.1: Check Environment & Discover Course
+When asked to run extraction, execute and monitor it through completion by default. If the user only wants instructions or distillation, skip execution. Identify the requested scope, source and output folder. Check for an existing process writing there before starting. Skip login and course discovery for local files.
 ```bash
 course-distill doctor
 # First-time setup (installs hardware-matched deps + pre-fetches ASR model from ModelScope/HF):
@@ -61,9 +62,15 @@ course-distill fetch-local --media "<MEDIA_DIR>" --slides "<SLIDES_DIR>" --title
 course-distill extract-slides --input "<SLIDES_DIR>" --out "<WORK_DIR>/courseware_text"
 course-distill align --transcripts "<WORK_DIR>/transcripts" --ppt-ocr "<WORK_DIR>/ppt_ocr" --out "<WORK_DIR>/aligned"
 ```
-- **Extraction outputs**: `aligned/*_aligned.md` (inline `[SLIDE k @ HH:MM:SS]` + `[R###]`), `transcripts/*.txt`, `ppt_ocr/*.txt`, `courseware_text/*.md`, `manifest.json` (with `extraction_anomalies` and `visual_review_slides`), and raw `<Course>_全N讲完整转译稿.zip`.
-- **Incremental & cache-aware**: Finished lectures are skipped automatically; pass `--lectures "35,36"` for targeted updates.
-- If the user asked for **extract-only**, stop here and report the extracted corpus stats + any `extraction_anomalies`.
+
+### Step 1.3: Monitor, recover and verify（默认跟跑到验收）
+
+1. Keep the terminal session or process handle and capture its exit code. Wait between checks (typically 30–60 seconds) and inspect the latest output and `course-distill status --out "<WORK_DIR>"`. Report meaningful progress and blockers. Never start a second writer in that folder. Keep credentials, cookies, signed URLs and private course content out of progress reports.
+2. Compare the manifest modification time with the launch time. A checkpoint can be missing or stale during startup. `run.pending` includes in-flight work. A long OCR or ASR step can leave the snapshot unchanged. Check the process, log and output activity before diagnosing a stall. If the session was interrupted, reconnect to the running process when possible.
+3. After exit, inspect `run.failed`, `run.pending`, `stopped_early`, `failed_lectures` and the last error. Check the source, disk space, ffmpeg, model availability, network and login as relevant. Correct recoverable problems within the authorized scope. If interactive authentication is required, report the blocked step. Avoid repeated identical retries when the cause persists.
+4. Retry with the original arguments and output folder. For targeted online recovery include both failed and unprocessed requested lectures in `--lectures`. Check `sub_id` if the replay list changed. For local files rerun the same media selection. Preserve caches and `*.timing.json`. Use `align` for alignment-only repairs. Switching language or engine leaves existing transcripts cached, so use a separate directory for a deliberate fresh transcription.
+5. Verify exit code, `run.finalized` and coverage against the original selection. A successful `status` only confirms a readable snapshot. Inspect `manifest.json` for failures outside a subset, no-playback entries and extraction anomalies. Check each expected transcript for nonempty `[R###]` text, open the ZIP and compare its entries with the expected transcripts, and verify supplied courseware outputs. For online courses inspect PPT OCR, aligned files, diagram paths and suspiciously short recordings. Local media alone produces transcripts without synchronized classroom slides.
+6. Report completed, failed, pending and unavailable lectures separately with output paths. State any gaps before distillation. For **extract-only**, finish here.
 
 ---
 
