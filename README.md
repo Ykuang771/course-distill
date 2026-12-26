@@ -2,14 +2,16 @@
 
 # 🧪 Course Distill
 
-**两阶段大学课程「提取 + 蒸馏」引擎：本地算力提取整学期 OCR / 语音转译，AI 跨讲蒸馏成考纲上下文与减负指南。**  
-**老师讲课老旧听不懂？直接问 AI 又讲太多、讲偏、狂超纲？给通用 AI 戴上“本课考纲紧箍咒”——既听得懂，又只学真考的。**
+**AI-First 大学课程「提取 + 蒸馏」引擎 —— 原生支持复旦 iCourse（自动认证/WebVPN/多账号绑定）与任意本地音视频。**  
+**老师讲课老旧听不懂？直接问 AI 又讲太多、讲偏、狂超纲？**  
+**本地算力把整学期录播与 PPT 提取成时间轴对齐语料，再由 AI 跨讲蒸馏出考纲紧箍咒与减负指南。**
 
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![Two-Stage Pipeline](https://img.shields.io/badge/Pipeline-Extraction_%2B_Distillation-10B981?style=flat-square)](#-核心方法论提取--蒸馏两阶段解耦)
+[![Fudan iCourse Native](https://img.shields.io/badge/Fudan_iCourse-CAS_2FA_%7C_WebVPN_%7C_Multi--Account-0EA5E9?style=flat-square)](#-复旦-icourse-原生支持与账号绑定指南)
 [![5-Tier Hardware Adaptive](https://img.shields.io/badge/Hardware-NVIDIA_%7C_Apple_Silicon_%7C_CPU_Auto-76B900?style=flat-square&logo=nvidia&logoColor=white)](#-全平台五档硬件自适应不再挑电脑)
 [![Timeline Multimodal Align](https://img.shields.io/badge/Multimodal-PPT_%E2%86%94_Speech_Timeline_Sync-F59E0B?style=flat-square)](#-阶段一提取extraction本地算力榨取无损语料)
-[![AI Agent Skill](https://img.shields.io/badge/AI_Skill-Antigravity_%2F_Codex_Ready-6366F1?style=flat-square)](#-作为-ai-skill-使用一句话搞定整门课)
+[![AI Agent Skill](https://img.shields.io/badge/AI_Skill-Antigravity_%2F_Codex_Ready-6366F1?style=flat-square)](#-阶段二蒸馏distillation把提取出的信息真正拿来用)
 
 </div>
 
@@ -40,7 +42,7 @@
 flowchart LR
     subgraph S1["⚙️ 阶段一：提取 (Extraction · 本地 CLI 与算力)"]
         direction LR
-        A["🌐 原始源<br/>在线录播 (AAC-Range + PPT图)<br/>或任意本地音视频/PDF (fetch-local)"] --> B["🧠 CPU 多进程池 (0 显存)<br/>dHash/垃圾屏去重 → 1280px 缩放<br/>多进程 RapidOCR / PyMuPDF (<0.1s)<br/>动画合并 + 图示标星 + 抽术语表"]
+        A["🌐 双源采集<br/>复旦 iCourse (CAS 2FA/WebVPN + AAC-Range)<br/>或任意本地音视频/PDF (fetch-local)"] --> B["🧠 CPU 多进程池 (0 显存)<br/>dHash/垃圾屏去重 → 1280px 缩放<br/>多进程 RapidOCR / PyMuPDF (<0.1s)<br/>动画合并 + 图示标星 + 抽术语表"]
         B -- "注入本讲术语表" --> C["🚀 五档自适应 ASR 转译<br/>C++ Silero VAD 跳过课间静音<br/>1-ahead 预取 + 3 次重试/MP4 回退<br/>Qwen3-ASR (1.7B/0.6B) / SenseVoice / Whisper"]
         B --> D["⏱️ 时间轴多模态对齐<br/>将 [SLIDE k @ HH:MM:SS] 内嵌进 [R###]<br/>产出 aligned/*.md + manifest.json (含异常体检)"]
         C --> D
@@ -48,12 +50,64 @@ flowchart LR
 
     subgraph S2["🧪 阶段二：蒸馏 (Distillation · AI 把信息拿来用)"]
         direction LR
-        E["🔌 可选 MCP / 本地补充<br/>官方课件 · 作业 · 考务 · 真题"] -.-> F
+        E["🔌 可选 MCP / 本地补充<br/>eLearning 课件 · 作业 · 考务 · 真题"] -.-> F
         F["🤖 多 Agent 跨讲并行精读<br/>按模块/主讲逐行通读 aligned/*.md<br/>视觉复核 diagram 关键图表<br/>消解跨讲矛盾 + 揪出全部勘误"] --> G["📦 标准四件套交付<br/>1. AI上下文.md (给 AI 戴紧箍咒)<br/>2. 期末考试TIP.md (先砍 30%-40% 不考)<br/>3. 规范重命名转译稿.zip<br/>4. 课件与资料/ (含缺漏审计)"]
     end
 
     D ==> F
 ```
+
+---
+
+## 🏫 复旦 iCourse 原生支持与账号绑定指南
+
+`Course Distill` 内置了完整脱耦的 **复旦智慧教学平台（`icourse.fudan.edu.cn`）采集适配器**，同时通过 `fetch-local` 完美兼容任意其他高校/网课本地音视频。
+
+### ✨ 复旦 iCourse 专属原生能力
+- **校内直连 / 校外 WebVPN 全自动切换**：默认 `access_mode: "auto"`，自动探测当前网络环境；在宿舍/教室直连校园网免代理，出校自动切复旦 WebVPN 隧道（也可手动锁死 `direct` 或 `webvpn`）。
+- **UIS 统一身份认证 + TOTP 2FA 自动登录**：完整支持复旦 CAS RSA 加密登录；如已开启 UIS 身份验证器二次验证，录入 Base32 `otp_secret` 后自动生成动态验证码，全程无人值守。
+- **课表拉取与多学期回溯**：`course-distill list-courses` 自动读取当前学期已选课程及有回放讲次；传 `--term-offset 1` / `2` 可直接拉取过往学期的课程。
+- **AAC-Range 无损纯音频抽取（省流 10×–30×）**：通过 HTTP Range 精确读取 MP4 索引并仅抽取音频帧（100 分钟大课仅约 **40–90 MB**，告别下载 1.5 GB 整集视频），内置立体声反相相位检测自动修复录播无声故障，遇 CDN 抖动自动 `aac_auto → aac_auto → mp4` 3 次重试自愈。
+- **教室 PPT 自动抓取与异常体检**：并行拉取全部课堂 PPT 翻页抓拍，自动剔除黑屏/桌面/广告垃圾帧与渐进动画冗余页，并在 `manifest.json` 中自动标记 `no_or_low_ppt_capture`（如教室录屏 `NO SIGNAL`）或异常短音频。
+- **可选联动校园 MCP（如 `fudan-campus`）**：每个账号可独立配置 `mcp_enabled` 开关。开启后，在阶段二（蒸馏）可由 AI 顺手拉取 eLearning 官方课件、作业、教学大纲与考务通知，与 iCourse 录播交叉核验；关闭则作为纯独立 iCourse 账号运行。
+
+### 🔐 账号绑定方式（3 种方式，凭据绝不入库）
+
+#### 方式 1（推荐）：交互式加密绑定（`course-distill login`）
+一条命令安全录入账号，密码输入全程不回显，自动加密存储到**仓库目录之外**：
+```powershell
+# 绑定默认主账号（account1）
+course-distill login
+
+# 按提示依次填入：
+#   Student ID (学号): <你的学号>
+#   UIS Password (密码，输入不回显): <UIS 密码>
+#   TOTP 2FA Secret (可选，直接回车跳过): <身份验证器 Base32 密钥，未开 2FA 直接回车>
+#   Enable VPS fudan-campus MCP hook for this account? [y/N]: <是否关联 eLearning MCP>
+#   Default output directory (可选，直接回车跳过): <默认输出目录>
+```
+- **Windows 存储机制**：使用当前系统用户 **DPAPI (`CryptProtectData`)** 加密存于 `%LOCALAPPDATA%\Course_Distill\accounts.private`（其他用户/其他电脑无法解密）。
+- **macOS / Linux 存储机制**：存于 `~/.config/course_distill/accounts.private`（目录 `0700`、文件 `0600` 严格权限隔离）。
+
+#### 方式 2（可选）：多账号独立隔离绑定
+大多数用户只需一个默认 `account1`。如需隔离多个账号（例如同时管理主修与辅修、或帮同学整理不同专业课，且只给主账号开启 MCP）：
+```powershell
+# 绑定第二个账号（名称可自定义，如 account2）
+course-distill login --account account2
+
+# 查看所有已绑定账号的就绪状态、凭据来源与 MCP 开关
+course-distill accounts
+
+# 使用指定账号查课表与提取课程
+course-distill list-courses --account account2
+course-distill fetch-course --account account2 --course-id <COURSE_ID> --out ".\outputs\course_x"
+```
+
+#### 方式 3（进阶/迁移）：本地配置文件或旧版迁移
+- **本地 JSON 配置**：复制 [`config/accounts.example.json`](./config/accounts.example.json) 为 `config/accounts.local.json`（已被 `.gitignore` 严格忽略），可在其中自定义 `access_mode`（`auto` / `direct` / `webvpn`）、`mcp_enabled`、`mcp_server`、`default_output_dir` 等字段。
+- **从旧版 `iCourseNotes` 一键迁移**：如果此前用过旧版 DPAPI 凭据库，直接运行 `course-distill migrate-secrets` 即可无痛导入独立凭据库。
+
+> 💡 **如何获取 TOTP 2FA Secret？** 在复旦 UIS 安全设置绑定「身份验证器 App」时，点击「无法扫描二维码 / 手动输入」即可看到一串字母数字组成的 Base32 密钥；填入 `otp_secret` 后即可全自动通过二次认证。若账号未开启 2FA，直接回车留空即可。
 
 ---
 
@@ -64,7 +118,7 @@ flowchart LR
 ### 1. 核心亮点：时间轴多模态对齐（`aligned/*.md`）
 过去语音转译稿和 PPT OCR 是割裂的两个文件——老师在录音里说**「看这一页中间这个表，考试一定考」**时，AI 根本不知道老师指的哪一页。
 
-提取阶段自动将课堂 PPT 翻页精确秒数 `created_sec` 与语音段落 `[R###]` 做**时间轴内联融合**，并自动合并渐进式动画页（`dedup_text_subset`，省去 30%–50% 冗余 Token）、为图示/公式页打视觉复核标记，同时在 `manifest.json` 中自动标出无 PPT 信号（如录屏 `NO SIGNAL`）或过短异常录音：
+提取阶段自动将课堂 PPT 翻页精确秒数 `created_sec` 与语音段落 `[R###]` 做**时间轴内联融合**，并自动合并渐进式动画页（`dedup_text_subset`，省去 30%–50% 冗余 Token）、为图示/公式页打视觉复核标记：
 
 ```markdown
 > **[SLIDE 21 @ 00:52:04]** 细胞凋亡（Apoptosis）与细胞坏死（Necrosis）的比较 🖼️[图示/公式密集页，可视觉复核]
@@ -75,8 +129,8 @@ flowchart LR
 ```
 
 ### 2. 工业级稳健流水线
-- **严格 1-ahead 重叠预取**：GPU 转译第 $N$ 讲时，后台单预取通道刚好并行完成第 $N+1$ 讲的 PPT 下载、CPU 多进程 OCR 与音频拉取，彻底消除双线程抢核与并发打爆 CDN 问题。
-- **3 次自愈重试 + MP4 自动回退**：在线 AAC-Range 分片提取偶发网络断包时自动按 `aac_auto → aac_auto → mp4` 独立会话重试自愈，整学期 15–36 讲长跑不断链。
+- **严格 1-ahead 重叠预取**：GPU 转译第 $N$ 讲时，后台单预取通道刚好并行完成第 $N+1$ 讲的 PPT 下载、多进程 CPU OCR 与音频拉取，消除双线程抢核与并发打爆 CDN 风险。
+- **3 次自愈重试 + MP4 自动回退**：在线 AAC-Range 分片提取偶发断包时，自动用独立克隆会话按 `aac_auto → aac_auto → mp4` 重试恢复，整学期 15–36 讲长跑不断链。
 - **断点续传与增量提取**：已完成的单讲转译稿与 PPT OCR 自动命中缓存，支持 `--lectures "35,36"` 只提取最新新增讲次。
 
 ---
@@ -117,7 +171,7 @@ course-distill doctor
 | **Tier 4 (`apple_silicon`)** | MacBook M1 / M2 / M3 / M4 | 自动安装 `MLX` + `SenseVoice-ONNX`（零 CUDA 依赖，macOS Keychain 存凭据） | **~3–5 分钟** |
 | **Tier 5 (`cpu_only`)** | 无独显轻薄本 / Intel & AMD 核显（Win / Linux） | **免装 5 GB PyTorch！** 自动走 `sherpa-onnx` **`SenseVoice-Small` INT8**（非自回归纯 CPU **15–30× 实时**） | **~4–6 分钟** |
 
-> 🌐 **国内网络友好**：自动优先从 **ModelScope** 拉取模型权重，彻底告别 HuggingFace `hf-xet` 下载卡死问题；**通用本地源支持**：除内置复旦 iCourse 适配器外，提供 `course-distill fetch-local` 直接提取**任何学校/B站/网课的本地视频、录音与 PDF/PPTX**！
+> 🌐 **国内网络友好**：自动优先从 **ModelScope** 拉取模型权重，告别 HuggingFace 下载卡死；**通用本地源支持**：除复旦 iCourse 外，`fetch-local` 可直接提取**任何学校 / B站 / 网课的本地视频、录音与 PDF/PPTX**！
 
 ---
 
@@ -135,13 +189,13 @@ course-distill doctor
 | **🏆 8 进程 CPU RapidOCR + 动画页去重** | **`32.4 s`** | **`4.3×`** | **`0 GB`** | **🏆 与 GPU ASR 100% 并行零显存争抢 → 等效 OCR 耗时 0 秒！** |
 | 官方 PDF / PPTX (`PyMuPDF` / `python-pptx`) | **`< 0.1 s` / 份** | — | `0 GB` | Tier-0 原生直出，扫描页自动回退 OCR |
 
-> **整学期端到端实测**：连续批量提取 15 讲 108 分钟医学大课（46.3 万字语音 + 892 页去重 PPT OCR + 时间轴对齐）均摊仅 **~3.7–4.2 分钟/讲**；加上阶段二 6 路并行 AI 精读蒸馏，全流程 ~1 小时彻底吃透一门整学期专业课。
+> **整学期端到端实测**：连续批量提取 15 讲 108 分钟医学大课（46.3 万字语音 + 892 页去重 PPT OCR + 时间轴对齐）均摊仅 **~3.7–4.2 分钟/讲**；加上阶段二多路并行 AI 精读蒸馏，~1 小时即可彻底吃透一门整学期专业课。
 
 ---
 
-## 🚀 快速上手（提取 + 蒸馏分步操作）
+## 🚀 快速上手与高频实战命令
 
-### 准备环境（首次运行一次）
+### 0. 安装与环境自检（首次运行一次）
 ```powershell
 git clone https://github.com/Ykuang771/course-distill.git
 cd course-distill
@@ -152,39 +206,74 @@ course-distill doctor
 
 ### ⚙️ 阶段一：提取（Extraction · CLI 产出标准语料）
 ```powershell
-# 方式 A：【通用本地模式】任何大学/网课/B站的本地音视频 + PDF/PPTX 直接提取
-course-distill fetch-local --media ".\recordings" --slides ".\slides" --title "MyCourse" --out ".\outputs\my_course"
-
-# 方式 B：【在线课堂模式（以复旦 iCourse 为例）】加密登录 → 查课表 → 批量提取+对齐
+# 1) 复旦 iCourse 在线课程提取（绑定账号 → 查课表 → 批量提取+对齐）
 course-distill login
-course-distill list-courses
+course-distill list-courses                           # 当前学期；加 --term-offset 1 查上学期
 course-distill fetch-course --course-id <COURSE_ID> --out ".\outputs\my_course"
 
-# 方式 C：【独立工具】单独极速提取本地 PDF/PPTX，或对已有转译稿 + PPT OCR 补做时间轴对齐
+# 2) 增量更新（只补提最新两讲，已有讲次自动跳过）+ 顺带提取本地官方课件
+course-distill fetch-course --course-id <COURSE_ID> --lectures "35,36" --courseware-dir ".\slides" --out ".\outputs\my_course"
+
+# 3) 纯英文课极速模式 / 强制指定轻量化引擎
+course-distill fetch-course --course-id <COURSE_ID> --engine whisper-turbo --out ".\outputs\en_course"
+
+# 4) 通用本地模式（任何高校 / B站 / 考研网课：本地音视频 + PDF/PPTX）
+course-distill fetch-local --media ".\recordings" --slides ".\slides" --title "MyCourse" --out ".\outputs\my_course"
+
+# 5) 独立工具：单提 PDF/PPTX，或对已有转译稿 + PPT OCR 补做时间轴对齐
 course-distill extract-slides --input ".\slides" --out ".\outputs\my_course\courseware_text"
 course-distill align --transcripts ".\transcripts" --ppt-ocr ".\ppt_ocr" --out ".\aligned"
 ```
 
 ### 🧪 阶段二：蒸馏（Distillation · AI Agent 把语料拿来用）
-将 [SKILL.md](./SKILL.md) 与 [references/](./references) 放入你的全局 Skills 目录后，在任意 AI Agent 对话里一句话即可调用（支持一键**提取+蒸馏**，也支持只**提取**或只**蒸馏**）：
+将 [SKILL.md](./SKILL.md) 与 [references/](./references) 放入你的全局 Skills 目录后，在任意 AI Agent 对话里一句话即可调用：
 
 - **一站式「提取 + 蒸馏」**：
   > 「用 `course-distill` 提取并蒸馏我的《示例专业课》，不要复习计划，尽量减负，四件套输出到指定目录。」
-- **仅跑「提取」（批量挂机或增量更新）**：
-  > 「用 `course-distill` 仅做提取：拉取《示例专业课》最新新增讲次的 OCR、语音转译和时间轴对齐稿。」
-- **仅跑「蒸馏」（直接复用已有语料/补入真题重蒸馏）**：
-  > 「`.\outputs\my_course` 已经提取好了，直接执行 `course-distill` 蒸馏阶段，结合我新放进去的往年真题生成 AI 上下文和期末 TIP。」
+- **仅跑「提取」（挂机批量转 / 期末增量补提）**：
+  > 「用 `course-distill` 仅做提取：检查《示例专业课》有没有新增未转录讲次，把 OCR、转译和时间轴对齐稿补齐。」
+- **仅跑「蒸馏」（复用已有提取语料 / 塞入真题重蒸馏）**：
+  > 「`.\outputs\my_course` 已经提取好了，直接执行 `course-distill` 蒸馏阶段，结合我放进去的官方课件和往年真题生成 AI 上下文和期末 TIP。」
 
-> 💡 **进阶可选项**：
-> - **多账号隔离（可选）**：默认单账号直接运行即可；如需区分多个账号，在命令后加 `--account <别名>` 独立管理加密凭据与可选 MCP 开关。
-> - **Windows 防重复占用 PyTorch 空间贴士**：把环境变量 `UV_CACHE_DIR` 设到与代码同盘（如 `D:\.uv-cache`），`uv` 会自动使用 NTFS 硬链接，多个项目共享**唯一一份** PyTorch 物理文件。
+> 💡 **Windows 共享 PyTorch 省空间贴士**：把环境变量 `UV_CACHE_DIR` 设到与代码同盘（如 `D:\.uv-cache`），`uv` 会自动使用 NTFS 硬链接，多个项目共享**唯一一份** PyTorch 物理文件，零额外磁盘占用。
+
+---
+
+## ❓ 常见问题排查（FAQ）
+
+<details>
+<summary><b>1. 某讲教室录屏黑屏 / <code>NO SIGNAL</code> 没抓到 PPT 画面怎么办？</b></summary>
+
+`manifest.json` 会在 `extraction_anomalies` 中自动标出 `no_or_low_ppt_capture`。该讲的音频转译依然 100% 完整，蒸馏阶段会直接用语音还原考点，并在 `课件缺漏与核查清单.md` 中提醒你从教学平台补下该讲原 PPT 核图。
+</details>
+
+<details>
+<summary><b>2. 为什么我的某门课在 <code>list-courses</code> 里查不到？</b></summary>
+
+- 若为往期课程，请加 `--term-offset 1`（上学期）或 `2`（上上学期）；
+- 部分实验课、解剖实训课或未配备录播设备的教室本身不在 iCourse 录播系统中，这类课程可改用 `course-distill fetch-local` 处理手动录音/录屏与课件。
+</details>
+
+<details>
+<summary><b>3. 提示 <code>ffmpeg not found</code> 或 RTX 50 系显卡 CUDA 报错？</b></summary>
+
+运行 `course-distill doctor` 可一键诊断缺失项：
+- Windows 装 ffmpeg：`winget install Gyan.FFmpeg`（macOS：`brew install ffmpeg`）；
+- RTX 50 系（Blackwell `sm_120`）需要 `cu128` 版 PyTorch，`course-distill setup --apply` 会自动识别算力版本并拉取对应的 `cu128` / `cu124` wheel。
+</details>
+
+<details>
+<summary><b>4. 为什么不直接抓平台自带的官方字幕？</b></summary>
+
+实测在线平台机翻字幕对中英混杂专业术语的误识率超过 40%，且经常漏掉老师压低声音补充的考务/划重点内容，直接拿去备考极易背错；本地 `Qwen3-ASR` 配合本讲 PPT 术语表注入后几乎零幻觉。
+</details>
 
 ---
 
 ## 🔒 隐私与安全
 - **零明文凭据入库**：`.gitignore` 严格排除 `config/accounts.local.json`、`.env*`、`*.private`、原始音视频（`.raw/.wav/.mp4`）与课程产物。
-- **跨平台独立凭据存储**：Windows 使用当前用户 **DPAPI (`CryptProtectData`)** 加密存于 `%LOCALAPPDATA%\Course_Distill\accounts.private`；macOS/Linux 使用 `~/.config/course_distill/accounts.private`（`0600` 权限）。
-- **自动清理大体积缓存**：每讲提取完成后默认自动释放临时 `.raw` 音频，彻底告别几十 GB 硬盘垃圾。
+- **跨平台独立加密存储**：Windows 使用当前用户 **DPAPI (`CryptProtectData`)** 加密存于 `%LOCALAPPDATA%\Course_Distill\accounts.private`；macOS/Linux 存于 `~/.config/course_distill/accounts.private`（`0600` 权限）。
+- **自动清理大体积缓存**：每讲提取完成后默认自动释放临时 `.raw` 音频（如需保留可加 `--keep-audio`），彻底告别几十 GB 硬盘垃圾。
 
 ---
 
@@ -194,17 +283,17 @@ Course_Distill/
 ├── SKILL.md                      # AI Agent Skill 入口：清晰拆分为「阶段一：提取」+「阶段二：蒸馏」
 ├── pyproject.toml                # 轻量核心依赖 + 按硬件分组的可选依赖 (qwen/whisper/mlx)
 ├── config/
-│   └── accounts.example.json     # 账号与可选 MCP 配置模板
+│   └── accounts.example.json     # 账号、WebVPN 模式与可选 MCP 配置模板
 ├── assets/models/
 │   └── silero_vad.onnx           # 原生 C++ Silero VAD 语音活动检测模型
 ├── course_distill/               # 【阶段一 · 提取引擎】
-│   ├── cli.py                    # CLI：[Setup] setup/doctor/login | [Extract] fetch-course/fetch-local/extract-slides/align
+│   ├── cli.py                    # CLI：[Setup] setup/doctor/login/accounts | [Extract] list-courses/fetch-course/fetch-local/extract-slides/align
 │   ├── hardware.py               # 五档跨平台硬件探测 (NVIDIA 12G/8G/4-6G | Apple Silicon | CPU-Only)
 │   ├── setup_wizard.py           # 硬件自适应安装器、环境体检 doctor 与交互式 login
-│   ├── accounts.py               # 跨平台加密凭据管理（支持单账号默认与可选多账号隔离）
-│   ├── mcp_bridge.py             # 可插拔外部 MCP 桥接接口（按需在蒸馏前补充官方课件/考务）
+│   ├── accounts.py               # 跨平台加密凭据管理（单账号默认 + 可选多账号隔离 + 旧版迁移）
+│   ├── mcp_bridge.py             # 可插拔外部 MCP 桥接接口（按账号独立开关）
 │   ├── pipeline.py               # 1-ahead 重叠提取流水线（3x 音频重试/MP4 回退 + 异常体检）+ 本地源入口
-│   ├── icourse/                  # 独立脱耦的复旦 CAS 2FA / WebVPN / iCourse / AAC-Range 层
+│   ├── icourse/                  # 独立脱耦的复旦 UIS CAS 2FA / WebVPN / iCourse / AAC-Range 层
 │   └── engines/
 │       ├── aligner.py            # 时间轴多模态对齐引擎（PPT 翻页内嵌进 [R###]）
 │       ├── asr_qwen.py           # 分桶 Qwen3-ASR (1.7B / 0.6B 自动切换 + ModelScope 镜像)
