@@ -172,7 +172,7 @@ course-distill doctor
 | **Tier 1 (`cuda_high`)** | NVIDIA ≥12 GB（RTX 3060 12G / 4080 / 4090 / 5080+） | `Qwen3-ASR-1.7B` BF16 `B=16`（自动匹配 `cu128` / `cu124`）+ 多进程 CPU OCR | **~1.8–2.2 分钟** |
 | **Tier 2 (`cuda_mid`)** | NVIDIA 8 GB（RTX 4060 / 4070 / **5070 Laptop**） | `Qwen3-ASR-1.7B` BF16 `B=12`（实测物理甜点，6.51 GB 峰值显存）+ 8 进程 0 显存 OCR | **~2.4 分钟** |
 | **Tier 3 (`cuda_low`)** | NVIDIA 4–6 GB（GTX 1650 / RTX 2060 / 3050 / 4050） | 自动切 **`Qwen3-ASR-0.6B`** BF16 `B=8`（~2.8 GB 峰值显存，绝不 OOM） | **~1.5–2.5 分钟** |
-| **Tier 4 (`apple_silicon`)** | MacBook M1 / M2 / M3 / M4 | 自动安装 `MLX` + `SenseVoice-ONNX`（零 CUDA 依赖，macOS Keychain 存凭据） | **~3–5 分钟** |
+| **Tier 4 (`apple_silicon`)** | MacBook M1 / M2 / M3 / M4 | 自动走 `SenseVoice-ONNX`（零 CUDA 依赖，免装 PyTorch） | **~3–5 分钟** |
 | **Tier 5 (`cpu_only`)** | 无独显轻薄本 / Intel & AMD 核显（Win / Linux） | **免装 5 GB PyTorch！** 自动走 `sherpa-onnx` **`SenseVoice-Small` INT8**（非自回归纯 CPU **15–30× 实时**） | **~4–6 分钟** |
 
 > 🌐 **国内网络友好**：自动优先从 **ModelScope** 拉取模型权重，告别 HuggingFace 下载卡死；**通用本地源支持**：除复旦 iCourse 外，`fetch-local` 可直接提取**任何学校 / B站 / 网课的本地视频、录音与 PDF/PPTX**！
@@ -219,7 +219,8 @@ course-distill fetch-course --course-id <COURSE_ID> --out ".\outputs\my_course"
 course-distill fetch-course --course-id <COURSE_ID> --lectures "35,36" --courseware-dir ".\slides" --out ".\outputs\my_course"
 
 # 3) 纯英文课极速模式 / 强制指定轻量化引擎
-course-distill fetch-course --course-id <COURSE_ID> --engine whisper-turbo --out ".\outputs\en_course"
+uv pip install -e ".[whisper]"                       # Whisper 为可选引擎，首次使用前安装
+course-distill fetch-course --course-id <COURSE_ID> --engine whisper-turbo --language en --out ".\outputs\en_course"
 
 # 4) 通用本地模式（任何高校 / B站 / 考研网课：本地音视频 + PDF/PPTX）
 course-distill fetch-local --media ".\recordings" --slides ".\slides" --title "MyCourse" --out ".\outputs\my_course"

@@ -4,7 +4,7 @@ Supported Hardware Tiers:
   - Tier 1 (cuda_high):   NVIDIA GPU >= 12 GB VRAM -> Qwen3-ASR-1.7B BF16 (B=16)
   - Tier 2 (cuda_mid):    NVIDIA GPU 7.5-11.5 GB   -> Qwen3-ASR-1.7B BF16 (B=12, RTX 5070 Laptop sweet spot)
   - Tier 3 (cuda_low):    NVIDIA GPU 4.0-7.4 GB    -> Qwen3-ASR-0.6B BF16 (B=8, ~2.8 GB peak VRAM)
-  - Tier 4 (apple_mlx):   Apple Silicon (M1-M4)    -> Qwen3-ASR MLX (1.7B on >=16GB RAM, 0.6B on 8GB RAM)
+  - Tier 4 (apple_mlx):   Apple Silicon (M1-M4)    -> sherpa-onnx SenseVoice-Small INT8 (no MLX engine yet)
   - Tier 5 (cpu_fast):    CPU-only / iGPU laptops  -> sherpa-onnx SenseVoice-Small INT8 (~15-30x RT on pure CPU!)
 
 Also detects NVIDIA compute capability (e.g. Blackwell sm_120 -> cu128 vs Ada/Ampere -> cu124),
@@ -184,12 +184,7 @@ def detect_hardware(*, use_saved_override: bool = True) -> HardwareProfile:
         qwen_bs, whisper_bs = 8, 8
     elif gpu_vendor == "apple":
         tier = "tier4_apple_silicon"
-        rec_asr = "sensevoice-onnx"  # Fast zero-CUDA default; MLX Qwen3-ASR supported when mlx installed
-        try:
-            import mlx.core  # noqa: F401
-            rec_asr = "qwen3-asr-1.7b" if ram_gb >= 15.0 else "qwen3-asr-0.6b"
-        except Exception:
-            pass
+        rec_asr = "sensevoice-onnx"  # FastQwenASR only runs on CUDA
         qwen_bs, whisper_bs = (4 if ram_gb >= 15.0 else 2), 8
     else:
         tier = "tier5_cpu_only"
@@ -226,6 +221,8 @@ def detect_hardware(*, use_saved_override: bool = True) -> HardwareProfile:
         try:
             saved = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
             for k in ("recommended_asr_engine", "qwen_batch_size", "whisper_batch_size", "ocr_workers"):
+                if k == "recommended_asr_engine" and gpu_vendor != "nvidia" and str(saved.get(k)).startswith("qwen"):
+                    continue  # saved by an older setup on a Mac; the Qwen engine needs CUDA
                 if k in saved and saved[k]:
                     setattr(profile, k, saved[k])
         except Exception:

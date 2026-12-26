@@ -28,9 +28,9 @@ Run `course-distill probe-hw` or `course-distill doctor` to inspect the active m
 - **NVIDIA ≥12 GB (`tier1_cuda_high`)**: `qwen3-asr-1.7b` BF16 `B=16`
 - **NVIDIA 7.5–11.5 GB (`tier2_cuda_mid`)**: `qwen3-asr-1.7b` BF16 `B=12` (~41x realtime, 6.5 GB peak VRAM) + multi-process 0-VRAM CPU RapidOCR + PyMuPDF (<0.1s/PDF)
 - **NVIDIA 4–6 GB (`tier3_cuda_low`)**: `qwen3-asr-0.6b` BF16 `B=8` (~2.8 GB peak VRAM)
-- **Apple Silicon (`tier4_apple_silicon`)**: `MLX` / `sensevoice-onnx`
+- **Apple Silicon (`tier4_apple_silicon`)**: `sensevoice-onnx` (no PyTorch required)
 - **CPU-only laptops (`tier5_cpu_only`)**: `sensevoice-onnx` (INT8 via `sherpa-onnx`, 15–30x realtime, zero PyTorch required)
-- Use `--engine whisper-turbo` only for pure-English courses.
+- Use `--engine whisper-turbo --language en` only for pure-English courses (install once: `uv pip install -e ".[whisper]"`).
 
 ## Accounts & Optional MCP Routing
 - Default single account (`account1`) works out of the box via `course-distill login` (encrypted outside Git). Additional named accounts (`--account <name>`) are purely optional.

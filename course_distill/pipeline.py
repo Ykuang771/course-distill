@@ -14,6 +14,7 @@ For every lecture, emits:
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import subprocess
@@ -284,20 +285,26 @@ def _extract_courseware_folder(courseware_dir: Path | None, out_dir: Path) -> tu
     return summary, all_texts
 
 
-def _build_asr_engine(engine_name: str, hw: HardwareProfile):
+def _build_asr_engine(engine_name: str, hw: HardwareProfile, language: str | None = None):
+    """``language`` is auto | zh | en; None keeps each engine's default. SenseVoice always auto-detects."""
     key = engine_name.lower().strip()
+    qwen_language = {None: "Chinese", "auto": None, "zh": "Chinese", "en": "English"}[language]
     if key in ("qwen", "qwen3-asr", "qwen3-asr-1.7b"):
         from course_distill.engines.asr_qwen import FastQwenASR
-        return FastQwenASR(model_key="qwen3-asr-1.7b", batch_size=hw.qwen_batch_size)
+        return FastQwenASR(model_key="qwen3-asr-1.7b", batch_size=hw.qwen_batch_size, language=qwen_language)
     if key in ("qwen3-asr-0.6b", "qwen-0.6b"):
         from course_distill.engines.asr_qwen import FastQwenASR
-        return FastQwenASR(model_key="qwen3-asr-0.6b", batch_size=hw.qwen_batch_size)
+        return FastQwenASR(model_key="qwen3-asr-0.6b", batch_size=hw.qwen_batch_size, language=qwen_language)
     if key in ("sensevoice", "sensevoice-onnx", "onnx", "cpu"):
         from course_distill.engines.asr_onnx import FastSenseVoiceONNX
         return FastSenseVoiceONNX()
     if key in ("whisper-turbo", "large-v3-turbo", "whisper-large-v3", "large-v3"):
         from course_distill.engines.asr_whisper import FastWhisperASR
-        return FastWhisperASR(model_name=key, batch_size=hw.whisper_batch_size)
+        if importlib.util.find_spec("faster_whisper") is None:
+            raise RuntimeError('The Whisper engine is optional. Install it with: uv pip install -e ".[whisper]"')
+        return FastWhisperASR(
+            model_name=key, batch_size=hw.whisper_batch_size, language=None if language == "auto" else language,
+        )
     raise ValueError(
         f"Unsupported ASR engine '{engine_name}'. "
         "Choose: qwen3-asr-1.7b | qwen3-asr-0.6b | sensevoice-onnx | whisper-turbo | whisper-large-v3"
@@ -313,6 +320,7 @@ def ingest_icourse_course(
     lecture_indices: list[int] | None = None,
     keep_raw_audio: bool = False,
     courseware_dir: Path | None = None,
+    language: str | None = None,
 ) -> dict[str, Any]:
     """Full overlapped ingestion: iCourse lectures -> transcripts + PPT OCR + timeline aligned/*.md + ZIP."""
     hw = detect_hardware()
@@ -404,7 +412,7 @@ def ingest_icourse_course(
             "terms": terms,
         }
 
-    asr = _build_asr_engine(chosen_engine, hw)
+    asr = _build_asr_engine(chosen_engine, hw, language)
     manifest_path = out_dir / "manifest.json"
     records, previous_courseware = _load_previous_run(manifest_path, course_id)
     if not courseware_dir:
@@ -593,6 +601,7 @@ def ingest_local_course(
     course_title: str = "LocalCourse",
     slides_dir: Path | None = None,
     engine_name: str | None = None,
+    language: str | None = None,
 ) -> dict[str, Any]:
     """Universal source-agnostic ingestion for ANY local video/audio recordings + PDF/PPTX slides."""
     hw = detect_hardware()
@@ -621,7 +630,7 @@ def ingest_local_course(
         f"HW={hw.tier} | ASR={chosen_engine}",
         flush=True,
     )
-    asr = _build_asr_engine(chosen_engine, hw)
+    asr = _build_asr_engine(chosen_engine, hw, language)
     records = []
     t_all = time.monotonic()
 

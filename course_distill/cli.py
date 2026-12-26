@@ -71,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     p_fetch.add_argument("--course-id", required=True)
     p_fetch.add_argument("--out", required=True, help="Output directory for aligned/, transcripts/, ppt_ocr/, ZIP & manifest")
     p_fetch.add_argument("--engine", default=None, help="qwen3-asr-1.7b | qwen3-asr-0.6b | sensevoice-onnx | whisper-turbo | whisper-large-v3")
+    p_fetch.add_argument("--language", default=None, choices=("auto", "zh", "en"), help="Speech language for qwen/whisper engines (default: qwen=zh, whisper=auto)")
     p_fetch.add_argument("--lectures", default=None, help="Optional subset, e.g. '1-5,35,36'")
     p_fetch.add_argument("--courseware-dir", default=None, help="Optional folder of local PDF/PPTX slides")
     p_fetch.add_argument("--keep-audio", action="store_true")
@@ -81,6 +82,8 @@ def main(argv: list[str] | None = None) -> int:
     p_local.add_argument("--title", default="LocalCourse", help="Course title for outputs and ZIP")
     p_local.add_argument("--slides", default=None, help="Optional local folder of PDF/PPTX courseware")
     p_local.add_argument("--engine", default=None, help="qwen3-asr-1.7b | qwen3-asr-0.6b | sensevoice-onnx | whisper-turbo")
+
+    p_local.add_argument("--language", default=None, choices=("auto", "zh", "en"), help="Speech language for qwen/whisper engines (default: qwen=zh, whisper=auto)")
 
     p_align = sub.add_parser("align", help="[Extract] Post-hoc fuse existing transcripts/ + ppt_ocr/ into timeline-aligned markdown")
     p_align.add_argument("--transcripts", required=True, help="Directory of anchored [R###] transcript .txt files")
@@ -140,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
             lecture_indices=_parse_indices(args.lectures),
             keep_raw_audio=args.keep_audio,
             courseware_dir=Path(args.courseware_dir) if args.courseware_dir else None,
+            language=args.language,
         )
         return 1 if manifest["failed_lectures"] else 0
 
@@ -150,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
             course_title=args.title,
             slides_dir=Path(args.slides) if args.slides else None,
             engine_name=args.engine,
+            language=args.language,
         )
         return 1 if manifest["failed_lectures"] else 0
 

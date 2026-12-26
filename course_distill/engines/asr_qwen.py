@@ -115,7 +115,7 @@ class FastQwenASR:
         model_key: str = "qwen3-asr-1.7b",
         model_dir: str | Path | None = None,
         batch_size: int = 12,
-        language: str = "Chinese",
+        language: str | None = "Chinese",
         max_new_tokens: int = 512,
     ):
         self.model_key = model_key

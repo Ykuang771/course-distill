@@ -204,8 +204,7 @@ def build_install_plan(hw=None) -> dict:
         model_tag = "Qwen3-ASR-1.7B" if hw.tier != "tier3_cuda_low" else "Qwen3-ASR-0.6B"
         notes.append(f"Selected NVIDIA {hw.tier}: {model_tag} BF16 (batch_size={hw.qwen_batch_size}) + {hw.ocr_workers}-proc CPU RapidOCR.")
     elif hw.tier == "tier4_apple_silicon":
-        cmds.append([*installer, "mlx", "mlx-lm"])
-        notes.append("Selected Apple Silicon Mac: SenseVoice-ONNX ready immediately; MLX installed for Apple GPU acceleration.")
+        notes.append("Selected Apple Silicon Mac: SenseVoice-ONNX (no PyTorch needed).")
     else:
         notes.append("Selected Tier 5 CPU-Only mode: ZERO PyTorch/CUDA needed! Uses sherpa-onnx SenseVoice-Small INT8 (~15-30x realtime on pure CPU).")
 

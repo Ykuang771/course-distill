@@ -10,6 +10,7 @@ from typing import Callable
 
 import numpy as np
 
+from course_distill.engines.rows import join_speech
 from course_distill.hardware import add_cuda_dll_dirs
 
 SAMPLE_RATE = 16000
@@ -22,6 +23,19 @@ WHISPER_ALIASES = {
 }
 
 
+def _row(start: float, end: float, segments: list[dict]) -> dict:
+    return {"start": start, "end": end, "text": join_speech([s["text"] for s in segments]), "segments": segments}
+
+
+def glossary_prompt(terms: list[str] | None, language: str | None) -> str | None:
+    """Prime Whisper with course terms, without a Chinese lead-in that would pull English speech to Chinese."""
+    if not terms:
+        return None
+    if language == "zh":
+        return "课程专业术语：" + "、".join(terms[:30])
+    return ", ".join(terms[:30])
+
+
 class FastWhisperASR:
     """CTranslate2 FP16 + BatchedInferencePipeline + Silero VAD."""
 
@@ -31,7 +45,7 @@ class FastWhisperASR:
         model_name: str = "whisper-turbo",
         batch_size: int = 16,
         compute_type: str = "float16",
-        language: str = "zh",
+        language: str | None = None,  # None = detect from the audio
     ):
         self.model_key = model_name
         self.model_id = WHISPER_ALIASES.get(model_name, model_name)
@@ -67,7 +81,7 @@ class FastWhisperASR:
         self.load()
         t0 = time.monotonic()
         audio_sec = len(samples) / SAMPLE_RATE
-        prompt = ("课程专业术语：" + "、".join(terms[:30])) if terms else None
+        prompt = glossary_prompt(terms, self.language)
 
         audio_f32 = np.ascontiguousarray(samples, dtype=np.float32)
         segs_iter, _info = self._pipe.transcribe(
@@ -83,7 +97,7 @@ class FastWhisperASR:
         rows: list[dict] = []
         cur_start: float | None = None
         cur_end: float = 0.0
-        cur_parts: list[str] = []
+        cur_parts: list[dict] = []
 
         for seg in segs_iter:
             txt = seg.text.strip()
@@ -92,17 +106,16 @@ class FastWhisperASR:
             if cur_start is None:
                 cur_start = float(seg.start)
             if cur_parts and (float(seg.end) - cur_start) > target_block_sec:
-                rows.append({"start": cur_start, "end": cur_end, "text": "".join(cur_parts)})
+                rows.append(_row(cur_start, cur_end, cur_parts))
                 cur_start = float(seg.start)
-                cur_parts = [txt]
-            else:
-                cur_parts.append(txt)
+                cur_parts = []
+            cur_parts.append({"start": float(seg.start), "end": float(seg.end), "text": txt})
             cur_end = float(seg.end)
             if progress_cb and audio_sec > 0:
                 progress_cb(min(int(cur_end), int(audio_sec)), int(audio_sec), time.monotonic() - t0)
 
         if cur_parts and cur_start is not None:
-            rows.append({"start": cur_start, "end": cur_end, "text": "".join(cur_parts)})
+            rows.append(_row(cur_start, cur_end, cur_parts))
 
         elapsed = time.monotonic() - t0
         stats = {
