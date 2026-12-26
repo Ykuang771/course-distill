@@ -11,7 +11,100 @@ import sys
 from pathlib import Path
 
 from course_distill.accounts import list_accounts, load_account, save_standalone_store, _read_standalone_store
+from course_distill.engines.vad import DEFAULT_VAD_MODEL
 from course_distill.hardware import PROFILE_PATH, detect_hardware, save_calibrated_profile
+
+
+def _check_asr_model_cache(engine_name: str) -> str | None:
+    """Return local cached path if the specified ASR model is already downloaded, else None."""
+    if engine_name in ("qwen", "qwen3-asr", "qwen3-asr-1.7b", "qwen3-asr-0.6b"):
+        from course_distill.engines.asr_qwen import is_qwen_cached
+        p = is_qwen_cached(engine_name)
+        return str(p) if p else None
+    if engine_name in ("sensevoice", "sensevoice-onnx", "cpu"):
+        from course_distill.engines.asr_onnx import is_sensevoice_cached
+        p = is_sensevoice_cached()
+        return str(p) if p else None
+    if engine_name in ("whisper-turbo", "large-v3-turbo", "whisper-large-v3", "large-v3"):
+        from course_distill.engines.asr_whisper import WHISPER_ALIASES
+        repo_id = WHISPER_ALIASES.get(engine_name, engine_name)
+        slug = repo_id.replace("/", "--")
+        hf_snaps = Path.home() / ".cache" / "huggingface" / "hub" / f"models--{slug}" / "snapshots"
+        if hf_snaps.is_dir():
+            snaps = sorted([p for p in hf_snaps.iterdir() if p.is_dir()], key=lambda p: p.stat().st_mtime, reverse=True)
+            if snaps and (snaps[0] / "model.bin").is_file():
+                return str(snaps[0])
+        return None
+    return None
+
+
+def _target_engine_after_setup(hw) -> str:
+    """Return the ASR engine expected after `setup --apply` finishes installing tier dependencies."""
+    if hw.tier in ("tier1_cuda_high", "tier2_cuda_mid"):
+        return "qwen3-asr-1.7b"
+    if hw.tier == "tier3_cuda_low":
+        return "qwen3-asr-0.6b"
+    return hw.recommended_asr_engine
+
+
+def download_recommended_models(engine: str | None = None, *, check_only: bool = False, hw=None) -> dict:
+    """Pre-fetch & verify the hardware-matched ASR model (ModelScope first, HF/GitHub fallback)."""
+    import time
+
+    hw = hw or detect_hardware(use_saved_override=True)
+    chosen = engine or hw.recommended_asr_engine
+    existing = _check_asr_model_cache(chosen)
+    vad_ok = DEFAULT_VAD_MODEL.is_file()
+    ocr_ok = _has_pkg("rapidocr_onnxruntime")
+
+    if check_only:
+        return {
+            "tier": hw.tier,
+            "engine": chosen,
+            "cached": existing is not None,
+            "model_path": existing or "",
+            "vad_bundled": vad_ok,
+            "ocr_bundled": ocr_ok,
+            "download_hint": "" if existing else f"course-distill download-models --engine {chosen}",
+        }
+
+    if existing is not None:
+        return {
+            "tier": hw.tier,
+            "engine": chosen,
+            "status": "already_cached",
+            "model_path": existing,
+            "vad_bundled": vad_ok,
+            "ocr_bundled": ocr_ok,
+            "elapsed_sec": 0.0,
+        }
+
+    t0 = time.monotonic()
+    if chosen in ("qwen", "qwen3-asr", "qwen3-asr-1.7b", "qwen3-asr-0.6b"):
+        from course_distill.engines.asr_qwen import _resolve_local_qwen_dir
+        path = _resolve_local_qwen_dir(chosen)
+    elif chosen in ("sensevoice", "sensevoice-onnx", "cpu"):
+        from course_distill.engines.asr_onnx import ensure_sensevoice_model
+        model_file, _tokens = ensure_sensevoice_model()
+        path = str(model_file.parent)
+    elif chosen in ("whisper-turbo", "large-v3-turbo", "whisper-large-v3", "large-v3"):
+        from course_distill.engines.asr_whisper import WHISPER_ALIASES
+        os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+        from huggingface_hub import snapshot_download
+        repo_id = WHISPER_ALIASES.get(chosen, chosen)
+        path = snapshot_download(repo_id)
+    else:
+        raise ValueError(f"Unsupported ASR engine for model download: {chosen}")
+
+    return {
+        "tier": hw.tier,
+        "engine": chosen,
+        "status": "downloaded",
+        "model_path": path,
+        "vad_bundled": vad_ok,
+        "ocr_bundled": ocr_ok,
+        "elapsed_sec": round(time.monotonic() - t0, 1),
+    }
 
 
 def _has_pkg(name: str) -> bool:
@@ -53,12 +146,18 @@ def run_doctor() -> dict:
         },
         "ffmpeg": shutil.which("ffmpeg") or "MISSING",
         "recommended_model_hub": _probe_hub_speed(),
+        "models": download_recommended_models(hw.recommended_asr_engine, check_only=True, hw=hw),
         "uv_cache_dir": os.environ.get("UV_CACHE_DIR", "(default — on Windows set to same drive as repo to avoid copying PyTorch!)"),
         "accounts": list_accounts(),
         "calibrated_profile_exists": PROFILE_PATH.is_file(),
     }
 
     warnings: list[str] = []
+    if not checks["models"]["cached"]:
+        warnings.append(
+            f"Recommended ASR model '{hw.recommended_asr_engine}' is not cached yet. "
+            f"Run `course-distill download-models` (or `course-distill setup --apply`) to pre-fetch from ModelScope/HF."
+        )
     if not hw.ffmpeg_available:
         warnings.append("ffmpeg not found in PATH. Install via `winget install Gyan.FFmpeg` (Windows) or `brew install ffmpeg` (macOS).")
     if hw.gpu_vendor == "nvidia" and not hw.cuda_available:
@@ -113,33 +212,59 @@ def build_install_plan(hw=None) -> dict:
     return {
         "tier": hw.tier,
         "gpu": f"{hw.gpu_name} ({hw.vram_gb} GB)",
-        "recommended_asr_engine": hw.recommended_asr_engine,
+        "recommended_asr_engine": _target_engine_after_setup(hw),
         "notes": notes,
         "commands": [" ".join(c) for c in cmds],
         "_raw_commands": cmds,
     }
 
 
-def run_adaptive_setup(*, apply: bool = False) -> dict:
-    """Detect hardware, print (or execute with --apply) the optimal install plan, and save profile."""
+def _reprobe_hardware_fresh() -> dict:
+    """Probe hardware in a fresh child interpreter so newly installed wheels (e.g. CUDA torch) are seen."""
+    importlib.invalidate_caches()
+    try:
+        out = subprocess.check_output(
+            [
+                sys.executable,
+                "-c",
+                "import json; from course_distill.hardware import detect_hardware; "
+                "print(json.dumps(detect_hardware(use_saved_override=False).to_dict()))",
+            ],
+            text=True,
+            timeout=30,
+        )
+        return json.loads(out)
+    except Exception:
+        return detect_hardware(use_saved_override=False).to_dict()
+
+
+def run_adaptive_setup(*, apply: bool = False, skip_models: bool = False) -> dict:
+    """Detect hardware, print (or execute with --apply) install plan, save profile, and pre-fetch ASR model."""
     hw = detect_hardware(use_saved_override=False)
     plan = build_install_plan(hw)
+    target_engine = _target_engine_after_setup(hw)
+    if not skip_models:
+        plan["model_prefetch"] = download_recommended_models(target_engine, check_only=True, hw=hw)
     executed = []
     if apply:
         for cmd in plan["_raw_commands"]:
             print(f"[SETUP] Running: {' '.join(cmd)}", flush=True)
             subprocess.check_call(cmd)
             executed.append(" ".join(cmd))
-        # Re-detect after install and persist optimal defaults
-        hw_after = detect_hardware(use_saved_override=False)
+        # Re-detect in a fresh interpreter after install and persist optimal defaults
+        hw_after = _reprobe_hardware_fresh()
         saved = save_calibrated_profile({
-            "tier": hw_after.tier,
-            "recommended_asr_engine": hw_after.recommended_asr_engine,
-            "qwen_batch_size": hw_after.qwen_batch_size,
-            "whisper_batch_size": hw_after.whisper_batch_size,
-            "ocr_workers": hw_after.ocr_workers,
+            "tier": hw_after["tier"],
+            "recommended_asr_engine": hw_after["recommended_asr_engine"],
+            "qwen_batch_size": hw_after["qwen_batch_size"],
+            "whisper_batch_size": hw_after["whisper_batch_size"],
+            "ocr_workers": hw_after["ocr_workers"],
         })
         plan["saved_profile"] = str(saved)
+        if not skip_models:
+            post_engine = hw_after["recommended_asr_engine"]
+            print(f"[SETUP] Pre-fetching recommended ASR model '{post_engine}' (ModelScope first)...", flush=True)
+            plan["model_prefetch"] = download_recommended_models(post_engine, check_only=False)
     plan.pop("_raw_commands", None)
     plan["applied"] = apply
     plan["executed"] = executed

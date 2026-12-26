@@ -153,13 +153,17 @@ course-distill fetch-course --account account2 --course-id <COURSE_ID> --out ".\
 不管你是 RTX 50/40 系游戏本、老旧 4–6 GB 显卡、Apple Silicon MacBook，还是完全没独显的轻薄本，运行一条命令即可自动探测硬件、匹配对应 CUDA/MLX/ONNX 引擎并完成安装：
 
 ```powershell
-# 1. 查看为你这台电脑自动匹配的档位与安装方案（演练模式，不动环境）
+# 1. 查看为你这台电脑自动匹配的档位、依赖安装与模型预拉取方案（演练模式，不动环境）
 course-distill setup
 
-# 2. 一键自适应安装匹配当前电脑的引擎与依赖（绝不乱装 5 GB 废包）
+# 2. 一键自适应部署：自动装匹配依赖 + 按档位从国内 ModelScope 自动预下载对应 ASR 模型（真·开箱即用！）
 course-distill setup --apply
 
-# 3. 环境全面体检（检查 ffmpeg、CUDA/ONNX、国内 ModelScope 测速、凭据状态）
+# 3. 单独检查或预下载指定引擎模型（如额外预装纯英文 whisper-turbo 或纯 CPU sensevoice-onnx）
+course-distill download-models --check
+course-distill download-models --engine sensevoice-onnx
+
+# 4. 环境全面体检（检查 ffmpeg、CUDA/ONNX、模型缓存状态、国内 ModelScope 测速与账号状态）
 course-distill doctor
 ```
 
@@ -195,13 +199,13 @@ course-distill doctor
 
 ## 🚀 快速上手与高频实战命令
 
-### 0. 安装与环境自检（首次运行一次）
+### 0. 一键部署与环境自检（首次运行一次）
 ```powershell
 git clone https://github.com/Ykuang771/course-distill.git
 cd course-distill
 uv pip install -e .
-course-distill setup --apply
-course-distill doctor
+course-distill setup --apply      # 自动按硬件装依赖 + 从 ModelScope 预拉取对应 ASR 模型（可加 --skip-models 跳过模型）
+course-distill doctor             # 检查 ffmpeg、CUDA/ONNX、模型缓存与账号就绪状态
 ```
 
 ### ⚙️ 阶段一：提取（Extraction · CLI 产出标准语料）
@@ -268,6 +272,12 @@ course-distill align --transcripts ".\transcripts" --ppt-ocr ".\ppt_ocr" --out "
 实测在线平台机翻字幕对中英混杂专业术语的误识率超过 40%，且经常漏掉老师压低声音补充的考务/划重点内容，直接拿去备考极易背错；本地 `Qwen3-ASR` 配合本讲 PPT 术语表注入后几乎零幻觉。
 </details>
 
+<details>
+<summary><b>5. 为什么仓库本身不直接打包 3.4 GB 的大模型文件？</b></summary>
+
+仓库仅随仓附带 1.8 MB 的通用 `silero_vad.onnx`（OCR 权重由 `rapidocr-onnxruntime` 安装包自带），这样 `git clone` 几秒完成，且不会让轻薄本用户被迫拉取 3.4 GB 的 GPU 权重。运行 `course-distill setup --apply` 或 `course-distill download-models` 会自动按你的硬件档位，优先从国内 **ModelScope**（自动断点续传+完整性校验，失败自动回退 HuggingFace/GitHub）一键预下载唯一需要的那一个 ASR 模型。
+</details>
+
 ---
 
 ## 🔒 隐私与安全
@@ -287,7 +297,7 @@ Course_Distill/
 ├── assets/models/
 │   └── silero_vad.onnx           # 原生 C++ Silero VAD 语音活动检测模型
 ├── course_distill/               # 【阶段一 · 提取引擎】
-│   ├── cli.py                    # CLI：[Setup] setup/doctor/login/accounts | [Extract] list-courses/fetch-course/fetch-local/extract-slides/align
+│   ├── cli.py                    # CLI：[Setup] setup/download-models/doctor/login/accounts | [Extract] list-courses/fetch-course/fetch-local/extract-slides/align
 │   ├── hardware.py               # 五档跨平台硬件探测 (NVIDIA 12G/8G/4-6G | Apple Silicon | CPU-Only)
 │   ├── setup_wizard.py           # 硬件自适应安装器、环境体检 doctor 与交互式 login
 │   ├── accounts.py               # 跨平台加密凭据管理（单账号默认 + 可选多账号隔离 + 旧版迁移）

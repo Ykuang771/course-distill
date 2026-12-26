@@ -21,6 +21,7 @@ from course_distill.engines.qwen_segmentation import deduplicated_chunk_rows
 from course_distill.engines.vad import plan_lecture_blocks
 
 QWEN_MODELS = {
+    "qwen": "Qwen/Qwen3-ASR-1.7B",
     "qwen3-asr": "Qwen/Qwen3-ASR-1.7B",
     "qwen3-asr-1.7b": "Qwen/Qwen3-ASR-1.7B",
     "qwen3-asr-0.6b": "Qwen/Qwen3-ASR-0.6B",
@@ -60,12 +61,12 @@ def _download_from_modelscope(repo_id: str, dst: Path) -> str:
                     if chunk:
                         fp.write(chunk)
             tmp.replace(out_f)
+    (dst / ".complete").write_text(f"{repo_id}\n", encoding="utf-8")
     return str(dst)
 
 
-def _resolve_local_qwen_dir(model_key: str = "qwen3-asr-1.7b", model_dir: str | Path | None = None) -> str:
-    if model_dir and Path(model_dir).is_dir():
-        return str(model_dir)
+def is_qwen_cached(model_key: str = "qwen3-asr-1.7b") -> Path | None:
+    """Return local cached directory if a complete Qwen3-ASR snapshot is already on disk."""
     repo_id = QWEN_MODELS.get(model_key, model_key)
     slug = repo_id.replace("/", "--")
 
@@ -73,13 +74,28 @@ def _resolve_local_qwen_dir(model_key: str = "qwen3-asr-1.7b", model_dir: str | 
     hf_snaps = Path.home() / ".cache" / "huggingface" / "hub" / f"models--{slug}" / "snapshots"
     if hf_snaps.is_dir():
         snaps = sorted([p for p in hf_snaps.iterdir() if p.is_dir()], key=lambda p: p.stat().st_mtime, reverse=True)
-        if snaps and any(snaps[0].glob("*.safetensors")):
-            return str(snaps[0])
+        for snap in snaps:
+            if (snap / "config.json").is_file() and any(snap.glob("*.safetensors")):
+                return snap
 
-    # 2. Local Course_Distill ModelScope cache
+    # 2. Local Course_Distill ModelScope cache (require .complete marker + config.json + weights)
     ms_dir = Path.home() / ".cache" / "course_distill" / "models" / slug
-    if ms_dir.is_dir() and any(ms_dir.glob("*.safetensors")):
-        return str(ms_dir)
+    if (ms_dir / ".complete").is_file() and (ms_dir / "config.json").is_file() and any(ms_dir.glob("*.safetensors")):
+        return ms_dir
+
+    return None
+
+
+def _resolve_local_qwen_dir(model_key: str = "qwen3-asr-1.7b", model_dir: str | Path | None = None) -> str:
+    if model_dir and Path(model_dir).is_dir():
+        return str(model_dir)
+    cached = is_qwen_cached(model_key)
+    if cached is not None:
+        return str(cached)
+
+    repo_id = QWEN_MODELS.get(model_key, model_key)
+    slug = repo_id.replace("/", "--")
+    ms_dir = Path.home() / ".cache" / "course_distill" / "models" / slug
 
     # 3. Try ModelScope first (fast & reliable in mainland China), fall back to HuggingFace
     try:

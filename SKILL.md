@@ -44,6 +44,8 @@ Run `course-distill probe-hw` or `course-distill doctor` to inspect the active m
 ### Step 1.1: Check Environment & Discover Course
 ```bash
 course-distill doctor
+# First-time setup (installs hardware-matched deps + pre-fetches ASR model from ModelScope/HF):
+# course-distill setup --apply
 course-distill list-courses
 ```
 

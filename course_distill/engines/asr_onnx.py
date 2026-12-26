@@ -23,6 +23,15 @@ SENSEVOICE_URLS = [
 SENSEVOICE_REPO_MS = "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
 
 
+def is_sensevoice_cached(cache_dir: Path | None = None) -> Path | None:
+    root = cache_dir or (Path.home() / ".cache" / "course_distill" / "models" / "sensevoice-int8")
+    model_file = root / "model.int8.onnx"
+    tokens_file = root / "tokens.txt"
+    if model_file.is_file() and model_file.stat().st_size > 0 and tokens_file.is_file() and tokens_file.stat().st_size > 0:
+        return root
+    return None
+
+
 def ensure_sensevoice_model(cache_dir: Path | None = None) -> tuple[Path, Path]:
     """Ensure SenseVoice-Small INT8 ONNX + tokens.txt exist locally (auto-download ~230 MB)."""
     import requests
@@ -32,7 +41,7 @@ def ensure_sensevoice_model(cache_dir: Path | None = None) -> tuple[Path, Path]:
     model_file = root / "model.int8.onnx"
     tokens_file = root / "tokens.txt"
 
-    if model_file.is_file() and tokens_file.is_file():
+    if is_sensevoice_cached(root) is not None:
         return model_file, tokens_file
 
     # Try ModelScope direct file download first (~230 MB, fast in mainland China)

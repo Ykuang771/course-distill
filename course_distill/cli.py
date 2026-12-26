@@ -14,7 +14,12 @@ from course_distill.pipeline import (
     ingest_icourse_course,
     ingest_local_course,
 )
-from course_distill.setup_wizard import run_adaptive_setup, run_doctor, run_interactive_login
+from course_distill.setup_wizard import (
+    download_recommended_models,
+    run_adaptive_setup,
+    run_doctor,
+    run_interactive_login,
+)
 
 
 def _parse_indices(spec: str | None) -> list[int] | None:
@@ -43,8 +48,13 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("probe-hw", help="[Setup] Detect 5-tier OS/CPU/GPU/VRAM profile and optimal ASR/OCR parameters")
     sub.add_parser("doctor", help="[Setup] Check ffmpeg, CUDA/ONNX runtimes, ModelScope/HF mirror speed, and accounts")
 
-    p_setup = sub.add_parser("setup", help="[Setup] Generate (or apply with --apply) hardware-adaptive dependency installation")
-    p_setup.add_argument("--apply", action="store_true", help="Actually execute the adaptive install commands")
+    p_setup = sub.add_parser("setup", help="[Setup] Generate (or apply with --apply) hardware-adaptive install + model pre-fetch")
+    p_setup.add_argument("--apply", action="store_true", help="Actually execute install commands and pre-fetch matched ASR model")
+    p_setup.add_argument("--skip-models", action="store_true", help="Install dependencies only without pre-fetching ASR weights")
+
+    p_dlm = sub.add_parser("download-models", help="[Setup] Pre-fetch & verify hardware-matched ASR model (ModelScope first, HF fallback)")
+    p_dlm.add_argument("--engine", default=None, help="Optional override: qwen3-asr-1.7b | qwen3-asr-0.6b | sensevoice-onnx | whisper-turbo")
+    p_dlm.add_argument("--check", action="store_true", help="Check local cache status without downloading")
 
     p_login = sub.add_parser("login", help="[Setup] Interactive encrypted credential setup for an account")
     p_login.add_argument("--account", default="account1")
@@ -93,7 +103,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "setup":
-        print(json.dumps(run_adaptive_setup(apply=args.apply), ensure_ascii=False, indent=2))
+        print(json.dumps(run_adaptive_setup(apply=args.apply, skip_models=args.skip_models), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "download-models":
+        print(json.dumps(download_recommended_models(args.engine, check_only=args.check), ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "login":
