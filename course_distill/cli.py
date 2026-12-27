@@ -24,18 +24,23 @@ from course_distill.setup_wizard import (
 
 
 def _parse_indices(spec: str | None) -> list[int] | None:
-    if not spec:
+    if spec is None:
         return None
     out: list[int] = []
     for part in spec.split(","):
         part = part.strip()
         if not part:
-            continue
+            raise ValueError("Empty lecture number in --lectures")
         if "-" in part:
-            a, b = part.split("-", 1)
-            out.extend(range(int(a), int(b) + 1))
+            a, b = map(int, part.split("-", 1))
+            if a < 1 or b < a:
+                raise ValueError(f"Invalid lecture range: {part}")
+            out.extend(range(a, b + 1))
         else:
-            out.append(int(part))
+            idx = int(part)
+            if idx < 1:
+                raise ValueError(f"Invalid lecture number: {part}")
+            out.append(idx)
     return sorted(set(out))
 
 
@@ -143,13 +148,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if snapshot["checkpoint"] == "available" else 1
 
     if args.cmd == "fetch-course":
+        try:
+            indices = _parse_indices(args.lectures)
+        except ValueError:
+            p_fetch.error("Use positive lecture numbers and ascending ranges, e.g. --lectures 1-5,35,36")
         acc = load_account(args.account)
         manifest = ingest_icourse_course(
             account=acc,
             course_id=str(args.course_id),
             out_dir=Path(args.out),
             engine_name=args.engine,
-            lecture_indices=_parse_indices(args.lectures),
+            lecture_indices=indices,
             keep_raw_audio=args.keep_audio,
             courseware_dir=Path(args.courseware_dir) if args.courseware_dir else None,
             language=args.language,

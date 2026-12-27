@@ -32,6 +32,7 @@ from course_distill.engines.aligner import (
     align_existing_files,
     build_aligned_markdown,
     format_slide_heading,
+    has_transcript_rows,
     parse_ppt_ocr,
 )
 from course_distill.engines.ocr_fast import (
@@ -91,13 +92,18 @@ def _adopt_renumbered_files(out_dir: Path, lectures: list[dict]) -> None:
             found[-1].replace(target)
 
 
-def _read_manifest(path: Path) -> dict:
+def _read_manifest(path: Path, *, for_update: bool = False) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("lectures"), list):
+        if (isinstance(data, dict) and isinstance(data.get("lectures"), list)
+                and all(isinstance(r, dict) and "idx" in r for r in data["lectures"])):
             return data
-    except (OSError, ValueError):
-        pass
+        raise ValueError("Invalid manifest format")
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as err:
+        if for_update:
+            raise ValueError(f"Cannot safely update {path}. Restore the manifest or use a new --out.") from err
     return {}
 
 
@@ -415,13 +421,13 @@ def ingest_icourse_course(
 
     selected = [
         (idx, lec) for idx, lec in enumerate(real_lectures, 1)
-        if not lecture_indices or idx in lecture_indices
+        if lecture_indices is None or idx in lecture_indices
     ]
 
-    if not selected:
-        raise ValueError("No matching playable lectures. Check the course and --lectures range.")
+    if not selected or (lecture_indices is not None and len(selected) != len(set(lecture_indices))):
+        raise ValueError(f"Expected playable lecture numbers in 1..{len(real_lectures)}. Check --lectures.")
     manifest_path = out_dir / "manifest.json"
-    previous = _read_manifest(manifest_path)
+    previous = _read_manifest(manifest_path, for_update=True)
     if previous and str(previous.get("course_id")) != str(course_id):
         raise ValueError("This output directory belongs to a different course. Use a separate --out.")
     _adopt_renumbered_files(out_dir, real_lectures)
@@ -471,7 +477,7 @@ def ingest_icourse_course(
 
         raw_path = None
         audio_diag = {}
-        if not tr_path.exists():
+        if not has_transcript_rows(tr_path):
             partial["error_stage"] = "audio"
             raw_path, audio_diag = _fetch_audio_pcm(client, course_id, sub_id, lec_dir)
 
@@ -566,7 +572,7 @@ def ingest_icourse_course(
         asr_stats: dict = {**previous.get("asr_stats", {}), "skipped_cached": True}
         align_stats: dict = previous.get("align_stats", {})
 
-        if not tr_path.exists() and prep["raw_path"] is not None:
+        if prep["raw_path"] is not None:
             partial_records[idx]["error_stage"] = "asr"
             samples = np.fromfile(str(prep["raw_path"]), dtype=np.float32)
             print(
@@ -669,10 +675,17 @@ def ingest_icourse_course(
 
     asr.unload()
 
-    finished = [
-        r for r in sorted(records.values(), key=lambda r: (r["idx"], r["date"]))
-        if not r.get("error") and Path(r["transcript_file"]).is_file()
-    ]
+    # An incremental run also packages earlier lectures. A missing transcript
+    # outside the selection must not silently become a successful, shorter ZIP.
+    finished = []
+    for r in sorted(records.values(), key=lambda r: (r["idx"], r["date"])):
+        if r.get("error"):
+            continue
+        if has_transcript_rows(Path(r["transcript_file"])):
+            finished.append(r)
+        else:
+            r.update(error="MissingTranscript", error_stage="archive")
+            r.setdefault("anomalies", []).append("extraction_failed")
     zip_path = None
     if finished:
         zip_path = out_dir / f"{safe_filename(course_title)}_全{len(finished)}讲完整转译稿.zip"
@@ -705,7 +718,7 @@ def ingest_local_course(
         d.mkdir(parents=True, exist_ok=True)
 
     manifest_path = out_dir / "manifest.json"
-    previous = _read_manifest(manifest_path)
+    previous = _read_manifest(manifest_path, for_update=True)
     if previous and previous.get("source") != "local_media":
         raise ValueError("This output directory belongs to an online course. Use a separate --out.")
     previous_by_file = {r["source_file"]: r for r in previous.get("lectures", [])}
@@ -765,7 +778,19 @@ def ingest_local_course(
         record = {"idx": idx, "source_file": str(mf), "transcript_file": str(tr_path)}
         stage = "decode"
         try:
-            if not tr_path.exists():
+            stat = mf.stat()
+            fingerprint = {"path": str(mf.resolve()), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+            record["source_fingerprint"] = fingerprint
+            # Identical stems and positions do not identify a recording. For legacy
+            # manifests, reuse only a matching file older than its transcript.
+            cached = (
+                old.get("idx") == idx and not old.get("error")
+                and Path(old.get("transcript_file", "")).name == tr_path.name
+                and has_transcript_rows(tr_path)
+                and (old["source_fingerprint"] == fingerprint if "source_fingerprint" in old
+                     else stat.st_mtime_ns <= tr_path.stat().st_mtime_ns)
+            )
+            if not cached:
                 samples = _decode_local_media_to_pcm(mf)
                 stage = "asr"
                 print(f"[L{idx:02d}] Transcribing {mf.name} ({len(samples)/16000:.0f}s)...", flush=True)

@@ -202,6 +202,14 @@ def parse_ppt_ocr(ppt_ocr_path: Path | str) -> list[dict[str, Any]]:
     return slides
 
 
+def has_transcript_rows(path: Path) -> bool:
+    """Older or interrupted runs can leave a header-only transcript."""
+    if not path.is_file():
+        return False
+    with path.open(encoding="utf-8-sig") as stream:
+        return any(_ROW_RE.match(line.strip()) for line in stream)
+
+
 def _read_timings(transcript: Path) -> dict:
     try:
         data = json.loads(transcript.with_suffix(".timing.json").read_text(encoding="utf-8"))
@@ -231,8 +239,8 @@ def align_existing_files(
     slides: list[dict[str, Any]] | None = None,
 ) -> dict[str, int]:
     """Post-hoc align an already-generated anchored transcript .txt and PPT OCR .txt."""
-    tr_lines = Path(transcript_path).read_text(encoding="utf-8").splitlines()
-    header_line = tr_lines[0] if tr_lines else ""
+    tr_lines = Path(transcript_path).read_text(encoding="utf-8-sig").splitlines()
+    header_line = tr_lines[0] if tr_lines and tr_lines[0].startswith("#") else ""
     parts = [p.strip() for p in header_line.lstrip("# ").split("|")]
     idx_m = re.search(r"\d+", parts[0]) if parts else None
     lecture_idx = int(idx_m.group(0)) if idx_m else 1
@@ -243,7 +251,7 @@ def align_existing_files(
 
     timings = _read_timings(Path(transcript_path))
     rows: list[dict[str, Any]] = []
-    for ln in tr_lines[1:]:
+    for ln in tr_lines:
         m = _ROW_RE.match(ln.strip())
         if m:
             anchor = "R" + m.group(1)
@@ -255,6 +263,11 @@ def align_existing_files(
                 "segments": _matching_segments(timings.get(anchor, []), start, end),
                 "text": m.group(4).strip(),
             })
+        elif rows and ln.strip():
+            rows[-1]["text"] += "\n" + ln.strip()
+
+    if not rows:
+        raise ValueError(f"No anchored speech found in {transcript_path}")
 
     if slides is None:
         slides = parse_ppt_ocr(ppt_ocr_path)

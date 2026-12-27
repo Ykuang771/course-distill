@@ -62,6 +62,19 @@ class Placement(unittest.TestCase):
 
 
 class PptOcrFile(unittest.TestCase):
+    def test_missing_header_and_multiline_speech_do_not_lose_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ppt, tr, out = (Path(tmp) / n for n in ("l_ppt.txt", "l.txt", "l.md"))
+            tr.write_text("[R005] (00:00:00-00:01:00) first line\nsecond line\n", encoding="utf-8")
+            align_existing_files(tr, ppt, out)
+            original = out.read_text(encoding="utf-8")
+            self.assertIn("[R005]", original)
+            self.assertIn("second line", original)
+            tr.write_text("# incomplete", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                align_existing_files(tr, ppt, out)
+            self.assertEqual(original, out.read_text(encoding="utf-8"))
+
     def test_realign_keeps_clip_boundaries_and_skipped_anchor_numbers(self):
         row = row_from_subclips(
             {"start": 0, "end": 60, "subclip_starts": [0, 30]}, {0: "hello", 1: "there"}

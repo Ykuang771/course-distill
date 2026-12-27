@@ -149,6 +149,45 @@ class CourseRun(unittest.TestCase):
             self.run_course(lecture_indices=[90])
         self.assertEqual(before, path.read_bytes())
 
+    def test_invalid_subset_never_expands_to_all_or_silently_skips(self):
+        for spec in ("5-2", "", ",", "0", "2,-1"):
+            with self.subTest(spec=spec), self.assertRaises(ValueError):
+                cli._parse_indices(spec)
+        self.assertEqual(cli._parse_indices("3,1-2,2"), [1, 2, 3])
+        for indices in ([], [1, 99]):
+            with self.subTest(indices=indices), self.assertRaises(ValueError):
+                self.run_course(lecture_indices=indices)
+        self.assertFalse(self.fetched)
+
+    def test_damaged_manifest_is_not_overwritten_by_subset(self):
+        path = self.out / "manifest.json"
+        path.write_text('{"lectures":[', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.run_course(lecture_indices=[2])
+        self.assertEqual(path.read_text(encoding="utf-8"), '{"lectures":[')
+
+    def test_header_only_transcript_is_repaired(self):
+        first = self.run_course(lecture_indices=[1])
+        transcript = Path(first["lectures"][0]["transcript_file"])
+        transcript.write_text("# unfinished\n", encoding="utf-8")
+        again = self.run_course(lecture_indices=[1])
+        self.assertEqual(self.fetched, [101])
+        self.assertEqual(again["failed_lectures"], [])
+        self.assertIn("[R001]", transcript.read_text(encoding="utf-8"))
+
+    def test_missing_unselected_transcript_is_reported_before_packaging(self):
+        first = self.run_course()
+        Path(first["lectures"][0]["transcript_file"]).unlink()
+        partial = self.run_course(lecture_indices=[3])
+        self.assertEqual(partial["run"]["completed"], [3])
+        self.assertEqual([f["idx"] for f in partial["failed_lectures"]], [1])
+        self.assertEqual(partial["failed_lectures"][0]["error"], "MissingTranscript")
+        self.assertEqual(self.fetched, [])
+        repaired = self.run_course(lecture_indices=[1])
+        self.assertEqual(self.fetched, [101])
+        self.assertEqual(repaired["failed_lectures"], [])
+        self.assertIn("全5讲", repaired["transcript_zip"])
+
     def test_incremental_run_keeps_the_other_lectures(self):
         full = self.run_course()
         self.lectures.append(lecture(6))
@@ -180,6 +219,29 @@ class CourseRun(unittest.TestCase):
 
 
 class LocalRun(unittest.TestCase):
+    def test_same_named_recordings_do_not_share_stale_transcripts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            media, out = Path(tmp) / "media", Path(tmp) / "out"
+            for name in ("b", "c"):
+                (media / name).mkdir(parents=True)
+                (media / name / "lecture.wav").write_bytes(b"old")
+            with mock.patch.object(pipeline, "_build_asr_engine", return_value=FakeASR()), \
+                    mock.patch.object(pipeline, "_decode_local_media_to_pcm", return_value=np.zeros(16000)) as decode, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                def run():
+                    decode.reset_mock()
+                    pipeline.ingest_local_course(media_dir=media, out_dir=out, engine_name="cpu")
+                    return [c.args[0].parent.name for c in decode.call_args_list]
+
+                self.assertEqual(run(), ["b", "c"])
+                self.assertEqual(run(), [])
+                (media / "b" / "lecture.wav").write_bytes(b"new recording")
+                self.assertEqual(run(), ["b"])
+                (media / "a").mkdir()
+                (media / "a" / "lecture.wav").write_bytes(b"inserted")
+                self.assertIn("a", run())
+                self.assertEqual(run(), [])
+
     def test_status_during_local_run_and_after_retry(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
